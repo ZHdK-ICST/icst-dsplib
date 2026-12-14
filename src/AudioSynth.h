@@ -294,8 +294,8 @@ public:
 					float res		);	// resonance
 	void UpdateCmp(	float* data,		// 
 					int samples,		// nonlinear version with amplitude
-					float invsmp,		// compression, resonance up to self
-					float freq,			// oscillation
+					float invsmp,		//compression, resonance up to self
+					float freq,			//oscillation
 					float res		);	//
 private:
 	static int instances;				// number of object instances

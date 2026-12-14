@@ -325,14 +325,14 @@ void AudioAnalysis::lpanalyze(float* d, float* c, double* a, int size, int order
 	delete[] af;
 }
 
-// restore original signal from LPC residual using a direct form IIR filter
+// restore original signal from LPC residual using a direct form all-pole IIR filter
 // input:	data d[0..size-1], prediction coefficients a[0..order],
 //			block continuation data c[0..order-1]: zero fill for first call 
 // output:	data d[0..size-1], c[0..order-1] for next call with continuous data
 void AudioAnalysis::lpdsynth(float* d, double* c, double* a, int size, int order)
 	{BlkDsp::iir(d, size, a, order, c);}
 
-// restore original signal from LPC residual using a lattice IIR filter,
+// restore original signal from LPC residual using a lattice all-pole IIR filter, //stepap
 // the second version allows gliding linearly from one k-set to another
 // input:	data d[0..size-1], reflection coefficients k[0..order-1] or
 //			kstart[0..order-1] and kend[0..order-1] respectively
@@ -857,7 +857,7 @@ cpx AudioAnalysis::fundamental(float* d, int size, int type)
 	// beyond the first point of complete decorrelation, save a division
 	// by swapping normalization factors in comparisons
 	imax=1;
-	if (type != 3) {while ((r[imax]>=0) && (imax<hsize)) {imax++;}}
+	if (type < 3) {while ((r[imax]>=0) && (imax<hsize)) {imax++;}} //stepap (type != 3) -> (type < 3)
 	rmax=0; nmax = 1.0f; i=imax;
 	if (type == 0) {					// McLeod/Wyvill
 		while (i<hsize) {		

@@ -12,6 +12,7 @@
 #include "SpecMath.h"
 #include <climits>
 
+
 namespace icstdsp {		// begin library specific namespace
 
 //******************************************************************************
@@ -872,7 +873,7 @@ ChambFilter::ChambFilter(float smprate, float fmin)
 		n.Update(tab,4096);
 		BlkDsp::mul(tab,3.0f*ANTI_DENORMAL_FLOAT,4096);
 	}
-
+	
 	// init frequency conversion
 	fscl1 = sqrtf(__min(1.0f,__max(0.0001f,M_PI_FLOAT*fmin/(1.22f*smprate))));
 	fscl2 = -logf(fscl1);
@@ -889,7 +890,7 @@ ChambFilter::ChambFilter(float smprate, float fmin)
 
 //destruction
 ChambFilter::~ChambFilter()
-{
+{	
 	csChambFilter.Enter();					// single thread access on
 	if (instances <= 1) {if (tab) {delete[] tab; tab = NULL;}}
 	instances--;
@@ -897,7 +898,10 @@ ChambFilter::~ChambFilter()
 }
 
 // set filter type
-void ChambFilter::SetType(int type) {ftype = type;}
+void ChambFilter::SetType(int type) 
+{
+	ftype = type;
+} 
 
 // audio and control update, purely linear
 void ChambFilter::Update(	float* data, int samples, float invsmp,

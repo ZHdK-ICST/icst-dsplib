@@ -11,7 +11,7 @@
 // for testing purposes only
 //#define ICSTLIB_NO_SSEOPT
 //#define ICSTLIB_DEF_ROUND
-//#define ICSTLIB_ENABLE_MFC
+//#define ICSTLIB_ENABLE_MFC //requires Multi-Byte character set in VS //stepap
 //#define ICSTLIB_USE_IPP
 
 // universal includes that must be provided to the outside

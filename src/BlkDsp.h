@@ -299,7 +299,7 @@ static void fir(	float* d, int size,	float* b,	// static FIR filter
 					int order, float* c	);			// b[0] +...+ b[order]z^-order
 static void fir(	float* d, int size,	double* b,	// c[0..order-1]: continuation
 					int order, float* c	);			// data (init:0)
-static void iir(	float* d,						// static IIR filter
+static void iir(	float* d,						// static all-pole IIR filter
 					int size,						// 1/(1 + a[1]z^-1 + ... +
 					double* a,						// a[order]z^-order)
 					int order,						// c[0..order-1]: continuation
@@ -309,10 +309,10 @@ static void iir1(	float* d,						// static 1st order section
 					float* a,						//	----------------------	  
 					float* b,						//		  1 + a[1]z^-1
 					float* c	);					// c[0]: cont. data (init:0)
-static void viir1(	float* d,						// time-varying iir1 version
-					int size,						// (x)s = start coefficients
-					float* as, float* ae,			// (x)e = end coefficients					
-					float* bs, float* be,			//
+static void viir1(	float* d,						// time-varying (auto-evolving)
+					int size,						// iir1 version
+					float* as, float* ae,			// (x)s = start coefficients
+					float* bs, float* be,			// (x)e = end coefficients
 					float* c				);		//
 static void biquad(	float* d,						// static direct form 1 biquad 
 					int size,						//  b[0] + b[1]z^-1 + b[2]z^-2

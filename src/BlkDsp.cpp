@@ -12,6 +12,8 @@
 #include "SpecMath.h"
 #include <climits>
 #include <algorithm>	// STL used for: "median()", "quantile()", "sort"
+#include <cstring> //used for "memmove()" and "memcpy()" //step
+
 #ifdef ICSTLIB_USE_IPP
 	#include <ipp.h>	// Intel Performance Primitives package
 #endif
@@ -5674,7 +5676,7 @@ void BlkDsp::fir(float* d, int size, double* b, int order, float* c)
 	delete[] temp;
 }
 
-// static IIR filter
+// static all-pole IIR filter
 // H(z) = 1/(1 + a[1]z^-1 + ... + a[order]z^-order)
 // c[0..order-1]: continuation data (init:0)	
 void BlkDsp::iir(float* d, int size, double* a, int order, double* c)
@@ -5732,7 +5734,7 @@ void BlkDsp::iir1(float* d, int size, float* a, float* b, float* c)
 	c[0] = acc;	
 }			
 
-// time-varying 1st order section
+// time-varying (auto-evolving) 1st order section
 // start coefficients: as[1],bs[0],bs[1], end coefficients: ae[1],be[0],be[1]
 // H(z) = (bs[0]..be[0] + bs[1]..be[1]*z^-1)/(1 + as[1]..ae[1]*z^-1)
 // c[0]: continuation data (init:0)

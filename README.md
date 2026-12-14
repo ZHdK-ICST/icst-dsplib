@@ -1,0 +1,43 @@
+# ICST DSP Library (`icst-dsplib`)
+
+C++ digital signal processing library originally developed by **Beat Frei** at the **Institute for Computer Music and Sound Technology (ICST)**, Zurich University of the Arts (ZHdK), with subsequent maintenance and examples by **Stefano Papetti**.
+
+The library provides ~380 routines optimized for real-time audio and measurement applications (with optional SSE2 intrinsics) across general block signal processing, specialized math, audio analysis, audio synthesis, neural networks, audio file I/O, and Windows-only 2D visualization (`Chart`).
+
+## Repository Structure
+
+- `src/` — Core C++ library headers and implementation files (`namespace icstdsp`).
+- `doc/` — Original HTML manual (`Manual - DSP Library.htm`) and class diagram (`ICST_DSP_ClassDiagram.png`).
+- `examples/basic/` — Minimal standalone C++ example (`main.cpp`).
+- `examples/max-pd-flext/` — Legacy Max/MSP and Pure Data externals written with `flext`, along with example patches in `patches/` (`.pd`, `.maxpat`, and legacy Max 4 `.mxb`).
+
+## Version History
+
+- **`v1.2.0`** (2010, Beat Frei): Original public release (`ICST_DSP_Library_WinMac_V1.2.zip`), including core source files and HTML reference manual.
+- **`v1.2.1` (formerly `v1.2a`)** (2012–2017, Stefano Papetti):
+  - Fixed `AudioAnalysis::fundamental` condition (`type != 3` → `type < 3`) in `src/AudioAnalysis.cpp`.
+  - Added missing `#include <cstring>` for `memmove`/`memcpy` in `src/BlkDsp.cpp`.
+  - Clarified comments for all-pole IIR and auto-evolving time-varying 1st-order filters (`src/AudioAnalysis.cpp`, `src/BlkDsp.h`, `src/BlkDsp.cpp`) and MFC build notes (`src/Common.h`).
+  - Added class diagram (`doc/ICST_DSP_ClassDiagram.png`) and usage examples (`examples/`).
+
+## Build and Compatibility Notes
+
+- **Non-x86 architectures (e.g., ARM64 / Apple Silicon):** Define `ICSTLIB_NO_SSEOPT` (or uncomment it in `src/Common.h`) to disable x86 SSE2 intrinsics (`<emmintrin.h>`).
+- **Windows-only `Chart` module:** `src/Chart.h` and `src/Chart.cpp` provide MFC-based 2D visualization and require `ICSTLIB_ENABLE_MFC` together with the Multi-Byte Character Set on MSVC. Exclude `src/Chart.cpp` from macOS and Linux builds.
+- **Static vs. dynamic libraries:** On Windows/MSVC, only static library builds (`.lib`) are supported because explicit DLL symbol exports are not defined. On macOS and Linux, both static and dynamic builds are supported.
+- **Windows `min`/`max` macro conflict:** Include `icst-dsplib` headers (`src/Common.h` defines `NOMINMAX`) *before* Windows, Max SDK, or `flext` headers to avoid collisions with `BlkDsp::min()`/`BlkDsp::max()`.
+- **Real-time safety:** `BlkDsp::fir()` dynamically allocates and frees temporary buffers on each call and is therefore not real-time safe in an audio callback as-is.
+- **Known discrepancies with `doc/Manual - DSP Library.htm`:**
+  - The manual states that `cpx` is defined in `SpecMath.h`, whereas it is actually defined in `src/Common.h`.
+  - Source comments in `v1.2.1` clarify `Static all-pole IIR filter` (`BlkDsp::iir`, `AudioAnalysis::lpdsynth`/`lplsynth`) and `Time-varying (auto-evolving) 1st order section` (`BlkDsp::viir1`), while the original HTML manual retains the v1.2.0 wording.
+
+## Notes on Legacy Examples
+
+The Max/Pd externals in `examples/max-pd-flext/` (and their accompanying patches in `examples/max-pd-flext/patches/`: `.pd`, `.maxpat`, and legacy Max 4 `.mxb`) were originally written against legacy versions of `flext` (0.5.1+), Pure Data, and the Max SDK (circa 2011–2013). They are preserved for reference and have not been tested on modern toolchains or SDKs.
+
+## License and Attribution
+
+- **ICST DSP Library**: Released under the **BSD 2-Clause License** (see [LICENSE](LICENSE)).
+  - Original library (v1.2.0): Copyright © 2008–2010, Zurich University of the Arts, Beat Frei.
+  - Maintenance and additions (v1.2.1, formerly v1.2a): Copyright © 2012–2017, Zurich University of the Arts, Stefano Papetti.
+- **Ooura FFT (`src/fftooura.h`, `src/fftoourad.cpp`, `src/fftoouraf.cpp`)**: Copyright © 1996–2001 Takuya Ooura. Permissively licensed for any use (including commercial) without fee; see the header comment in `src/fftooura.h` for details.
