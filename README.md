@@ -20,6 +20,33 @@ The library provides ~380 routines optimized for real-time audio and measurement
   - Clarified comments for all-pole IIR and auto-evolving time-varying 1st-order filters (`src/AudioAnalysis.cpp`, `src/BlkDsp.h`, `src/BlkDsp.cpp`) and MFC build notes (`src/Common.h`).
   - Added class diagram (`doc/ICST_DSP_ClassDiagram.png`) and usage examples (`examples/`).
 
+## Building with CMake
+
+Requires CMake 3.16+ and a C++ compiler. On non-x86 architectures (such as ARM64 / Apple Silicon), `ICSTDSP_USE_SSE2` defaults to `OFF` and automatically defines `ICSTLIB_NO_SSEOPT`.
+
+Static library (default) + smoke test:
+
+```sh
+cmake -S . -B build
+cmake --build build
+ctest --test-dir build --output-on-failure
+```
+
+Shared library (macOS / Linux):
+
+```sh
+cmake -S . -B build -DBUILD_SHARED_LIBS=ON
+cmake --build build
+ctest --test-dir build --output-on-failure
+```
+
+Using `icst::dsp` from another CMake project (e.g., via `add_subdirectory` or `FetchContent`):
+
+```cmake
+add_subdirectory(icst-dsplib)
+target_link_libraries(your_target PRIVATE icst::dsp)
+```
+
 ## Build and Compatibility Notes
 
 - **Non-x86 architectures (e.g., ARM64 / Apple Silicon):** Define `ICSTLIB_NO_SSEOPT` (or uncomment it in `src/Common.h`) to disable x86 SSE2 intrinsics (`<emmintrin.h>`).
