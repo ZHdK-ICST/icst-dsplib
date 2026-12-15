@@ -36,3 +36,7 @@ ipch/
 .DS_Store
 Thumbs.db
 Desktop.ini
+
+# Doxygen generated output and theme stylesheet
+docs/html/
+docs/doxygen-awesome.css
