@@ -17,6 +17,7 @@
 // universal includes that must be provided to the outside
 #include <cfloat>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #ifndef ICSTLIB_NO_SSEOPT 	

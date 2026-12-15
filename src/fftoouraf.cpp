@@ -4,7 +4,7 @@
 // (include commercial use) and without fee. Please refer to this package
 // when you modify this code. ***
 
-#include "common.h"
+#include "Common.h"
 #include "fftooura.h"
 #include <cmath>
 

@@ -5,7 +5,7 @@
 // under the 2-clause BSD license. Copyright (c) 2008-2010, Zurich
 // University of the Arts, Beat Frei. All rights reserved.
 
-#include "common.h"
+#include "Common.h"
 
 #if (defined(_WIN32) && defined(ICSTLIB_ENABLE_MFC))
 

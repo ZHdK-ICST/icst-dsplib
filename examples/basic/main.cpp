@@ -15,7 +15,7 @@
 
 using namespace icstdsp;
 
-int main (int argc, const char* argv[]) {
+int main() {
 	const int size = 8;
 	float snd[size] = {1.,1.,-1.,-1.,1,1,-1,-1};
 
