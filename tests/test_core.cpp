@@ -1,4 +1,3 @@
-#include <cassert>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -58,7 +57,22 @@ void test_blkdsp() {
         CHECK(std::fabs(buf[i] - orig[i]) < 1e-4f);
     }
 
-    // 2. Basic vector ops: set, add, mul, rms
+    // 2. dct / idct and dst / idst round-trips
+    buf = orig;
+    BlkDsp::dct(buf.data(), N);
+    BlkDsp::idct(buf.data(), N);
+    for (int i = 0; i < N; ++i) {
+        CHECK(std::fabs(buf[i] - orig[i]) < 1e-4f);
+    }
+
+    buf = orig;
+    BlkDsp::dst(buf.data(), N);
+    BlkDsp::idst(buf.data(), N);
+    for (int i = 0; i < N; ++i) {
+        CHECK(std::fabs(buf[i] - orig[i]) < 1e-4f);
+    }
+
+    // 3. Basic vector ops: set, add, mul, rms
     std::vector<float> a(64), b(64);
     BlkDsp::set(a.data(), 2.0f, static_cast<int>(a.size()));
     BlkDsp::set(b.data(), 3.0f, static_cast<int>(b.size()));
@@ -67,7 +81,42 @@ void test_blkdsp() {
     CHECK(std::fabs(a[0] - 2.5f) < 1e-6f);
     CHECK(std::fabs(BlkDsp::rms(a.data(), static_cast<int>(a.size())) - 2.5f) < 1e-5f);
 
-    // 3. Static biquad filter (simple 1st-order lowpass expressed as biquad)
+    // 4. conv & ccorr
+    std::vector<float> conv_d = {1.0f, 2.0f, 3.0f, 0.0f, 0.0f};
+    std::vector<float> conv_r = {1.0f, 1.0f};
+    BlkDsp::conv(conv_d.data(), conv_r.data(), 3, 2);
+    CHECK(std::fabs(conv_d[0] - 1.0f) < 1e-6f);
+    CHECK(std::fabs(conv_d[1] - 3.0f) < 1e-6f);
+    CHECK(std::fabs(conv_d[2] - 5.0f) < 1e-6f);
+    CHECK(std::fabs(conv_d[3] - 3.0f) < 1e-6f);
+
+    std::vector<float> xc_d = {1.0f, 2.0f, 3.0f, 4.0f};
+    std::vector<float> xc_r = {1.0f, 2.0f};
+    BlkDsp::ccorr(xc_d.data(), xc_r.data(), 4, 2, 3);
+    CHECK(std::fabs(xc_d[0] - 5.0f) < 1e-5f);  // 1*1 + 2*2
+    CHECK(std::fabs(xc_d[1] - 8.0f) < 1e-5f);  // 2*1 + 3*2
+    CHECK(std::fabs(xc_d[2] - 11.0f) < 1e-5f); // 3*1 + 4*2
+
+    // 5. Static FIR filter (float and double coefficients)
+    std::vector<float> fir_f = {1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    float fb[3] = {0.25f, 0.5f, 0.25f};
+    float fc[2] = {0.0f, 0.0f};
+    BlkDsp::fir(fir_f.data(), static_cast<int>(fir_f.size()), fb, 2, fc);
+    CHECK(std::fabs(fir_f[0] - 0.25f) < 1e-6f);
+    CHECK(std::fabs(fir_f[1] - 0.50f) < 1e-6f);
+    CHECK(std::fabs(fir_f[2] - 0.25f) < 1e-6f);
+    CHECK(std::fabs(fir_f[3]) < 1e-6f);
+
+    std::vector<float> fir_d = {1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    double db[3] = {0.25, 0.5, 0.25};
+    float dc[2] = {0.0f, 0.0f};
+    BlkDsp::fir(fir_d.data(), static_cast<int>(fir_d.size()), db, 2, dc);
+    CHECK(std::fabs(fir_d[0] - 0.25f) < 1e-6f);
+    CHECK(std::fabs(fir_d[1] - 0.50f) < 1e-6f);
+    CHECK(std::fabs(fir_d[2] - 0.25f) < 1e-6f);
+    CHECK(std::fabs(fir_d[3]) < 1e-6f);
+
+    // 6. Static biquad filter (1st-order lowpass expressed as biquad)
     std::vector<float> sig(128, 1.0f);
     double ba[3] = {1.0, -0.5, 0.0};
     double bb[3] = {0.5, 0.0, 0.0};
@@ -76,7 +125,7 @@ void test_blkdsp() {
     CHECK(all_finite(sig));
     CHECK(std::fabs(sig.back() - 1.0f) < 1e-4f); // DC gain = 0.5 / (1 - 0.5) = 1.0
 
-    // 4. Static all-pole IIR filter: H(z) = 1 / (1 - 0.5 z^-1)
+    // 7. Static all-pole IIR filter: H(z) = 1 / (1 - 0.5 z^-1)
     std::vector<float> imp(64, 0.0f);
     imp[0] = 1.0f;
     double ia[2] = {1.0, -0.5};
@@ -88,22 +137,59 @@ void test_blkdsp() {
         CHECK(std::fabs(imp[i] - expected) < 1e-5f);
     }
 
-    std::printf("[PASS] BlkDsp\n");
+    // 8. Median filters (med3 & med5) remove isolated spikes
+    std::vector<float> m3 = {1.0f, 1.0f, 100.0f, 1.0f, 1.0f, 1.0f};
+    float m3c[2] = {1.0f, 1.0f};
+    BlkDsp::med3(m3.data(), static_cast<int>(m3.size()), m3c);
+    CHECK(std::fabs(m3[2] - 1.0f) < 1e-6f);
+
+    std::vector<float> m5 = {2.0f, 2.0f, 2.0f, 99.0f, 2.0f, 2.0f, 2.0f};
+    float m5c[4] = {2.0f, 2.0f, 2.0f, 2.0f};
+    BlkDsp::med5(m5.data(), static_cast<int>(m5.size()), m5c);
+    CHECK(std::fabs(m5[3] - 2.0f) < 1e-6f);
+
+    // 9. Basic statistics: mean, var, median
+    std::vector<float> stats = {1.0f, 2.0f, 3.0f, 4.0f, 5.0f};
+    CHECK(std::fabs(BlkDsp::mean(stats.data(), 5) - 3.0f) < 1e-6f);
+    CHECK(std::fabs(BlkDsp::var(stats.data(), 5) - 2.5f) < 1e-5f);
+    std::vector<float> stats_med = {5.0f, 1.0f, 4.0f, 2.0f, 3.0f};
+    CHECK(std::fabs(BlkDsp::median(stats_med.data(), 5) - 3.0f) < 1e-6f);
+
+    // 10. CircBuffer write / read / passive read / wrap-around
+    CircBuffer cb(8);
+    CHECK(cb.GetWriteSize() == 8);
+    CHECK(cb.GetReadSize() == 0);
+    float in1[5] = {1.0f, 2.0f, 3.0f, 4.0f, 5.0f};
+    CHECK(cb.Write(in1, 5));
+    CHECK(cb.GetReadSize() == 5);
+    float peek[2] = {0.0f, 0.0f};
+    CHECK(cb.ReadPassive(peek, 2, 1));
+    CHECK(std::fabs(peek[0] - 2.0f) < 1e-6f && std::fabs(peek[1] - 3.0f) < 1e-6f);
+    float out1[3] = {};
+    CHECK(cb.Read(out1, 3));
+    CHECK(std::fabs(out1[0] - 1.0f) < 1e-6f && std::fabs(out1[2] - 3.0f) < 1e-6f);
+    float in2[6] = {6.0f, 7.0f, 8.0f, 9.0f, 10.0f, 11.0f};
+    CHECK(cb.Write(in2, 6)); // wraps around internal buffer
+    float out2[8] = {};
+    CHECK(cb.Read(out2, 8));
+    CHECK(std::fabs(out2[0] - 4.0f) < 1e-6f && std::fabs(out2[7] - 11.0f) < 1e-6f);
+
+    std::printf("[PASS] BlkDsp + CircBuffer\n");
 }
 
 void test_specmath() {
-    // Fast approximations within documented accuracy bounds
+    // 1. Fast approximations within documented accuracy bounds
     CHECK(std::fabs(SpecMath::fexp(1.0f) - std::exp(1.0f)) < 1e-4f);
     CHECK(std::fabs(SpecMath::qdexp(2.0f) - std::exp(2.0f)) < 2e-3f);
     CHECK(std::fabs(SpecMath::qdtanh(0.5f) - std::tanh(0.5f)) < 0.04f);
     CHECK(std::fabs(SpecMath::qdatan2f(1.0f, 1.0f) - (kPi * 0.25f)) < 0.08f);
 
-    // Special functions
+    // 2. Special functions
     CHECK(std::fabs(SpecMath::erf(0.0)) < 1e-12);
     CHECK(std::fabs(SpecMath::erf(1.0) - std::erf(1.0)) < 1e-6);
     CHECK(std::fabs(SpecMath::asinh(1.5) - std::asinh(1.5)) < 1e-6);
 
-    // Fast double-to-int conversions & split
+    // 3. Fast double-to-int conversions & split
     CHECK(SpecMath::fdtoi(3.6) == 4);
     CHECK(SpecMath::fdtoi(-3.6) == -4);
     CHECK(SpecMath::ffdtoi(3.9) == 3);
@@ -111,6 +197,38 @@ void test_specmath() {
     int ipart = SpecMath::fsplit(val);
     CHECK(ipart == 12);
     CHECK(std::fabs(val - 0.75) < 1e-12);
+
+    // 4. Filter design: dsbiquad + stoz (bilinear z-transform of 2nd-order LP)
+    constexpr float kFs = 44100.0f;
+    float fc = 1000.0f;
+    float q = 0.70710678f;
+    SpecMath::fqlowpass(&fc, fc, 1, kFs);
+    float sa[3] = {0.0f, 0.0f, 1.0f};
+    float sb[3] = {0.0f, 0.0f, 0.0f};
+    SpecMath::dsbiquad(sa, sb, fc, q, 0); // lowpass
+    double za[3] = {}, zb[3] = {};
+    SpecMath::stoz(za, zb, sa, sb, 2, kFs);
+    // DC gain H(1) = (b0+b1+b2)/(1+a1+a2) should be ~1.0 for LP
+    double dc_gain = (zb[0] + zb[1] + zb[2]) / (1.0 + za[1] + za[2]);
+    CHECK(std::isfinite(dc_gain) && std::fabs(dc_gain - 1.0) < 1e-4);
+
+    // 5. Polynomials: roots & roottops ( (x - 1)(x - 2) = x^2 - 3x + 2 )
+    float pcoef[3] = {2.0f, -3.0f, 1.0f};
+    float rts[4] = {};
+    int nroots = SpecMath::roots(pcoef, rts, 2);
+    CHECK(nroots == 2);
+    double cre[3] = {}, cim[3] = {};
+    SpecMath::roottops(cre, cim, rts, 2);
+    CHECK(std::fabs(cre[0] - 2.0) < 1e-4);
+    CHECK(std::fabs(cre[1] + 3.0) < 1e-4);
+    CHECK(std::fabs(cre[2] - 1.0) < 1e-4);
+    CHECK(std::fabs(cim[0]) < 1e-4 && std::fabs(cim[1]) < 1e-4);
+
+    // 6. Interpolation: fitlin & fitcubic
+    float lin_y[2] = {10.0f, 20.0f};
+    CHECK(std::fabs(SpecMath::fitlin(lin_y, 0.25f) - 12.5f) < 1e-6f);
+    float cub_y[4] = {0.0f, 1.0f, 2.0f, 3.0f};
+    CHECK(std::fabs(SpecMath::fitcubic(cub_y, 0.5f) - 1.5f) < 1e-5f);
 
     std::printf("[PASS] SpecMath\n");
 }
@@ -120,24 +238,70 @@ void test_audiosynth() {
     constexpr int kBlock = 256;
     constexpr float kInvBlock = 1.0f / static_cast<float>(kBlock);
 
+    std::vector<int> zero_pmod(kBlock, 0);
+    std::vector<float> sine_in(kBlock);
+    for (int i = 0; i < kBlock; ++i) {
+        sine_in[i] = std::sin(2.0f * kPi * 440.0f * i / kSr);
+    }
+
     // 1. VAOsc (sawtooth: shape=0, and pulse: shape=1)
     VAOsc osc(10000.0f, 20.0f, kSr);
     osc.SetShape(0);
     osc.SetPhase(0.0f);
     std::vector<float> buf(kBlock, 0.0f);
-    std::vector<int> pmod(kBlock, 0);
-    osc.Update(buf.data(), kBlock, kInvBlock, 0.5f, 0.5f, pmod.data());
+    osc.Update(buf.data(), kBlock, kInvBlock, 0.5f, 0.5f, zero_pmod.data());
     CHECK(all_finite(buf));
     CHECK(rms_energy(buf) > 0.05f);
 
     osc.SetShape(1);
     osc.SetPhase(0.0f);
     std::vector<float> pulse_buf(kBlock, 0.0f);
-    osc.Update(pulse_buf.data(), kBlock, kInvBlock, 0.5f, 0.35f, pmod.data());
+    osc.Update(pulse_buf.data(), kBlock, kInvBlock, 0.5f, 0.35f, zero_pmod.data());
     CHECK(all_finite(pulse_buf));
     CHECK(rms_energy(pulse_buf) > 0.05f);
 
-    // 2. SampleOsc (exercises union { icstdsp_int64 idx; unsigned int idxint[2]; } on ARM64)
+    // 2. WaveOsc
+    WaveOsc wosc(64, 2, 10000.0f, 20.0f, kSr);
+    std::vector<float> spec(64, 0.0f);
+    spec[1] = 1.0f; // 1st harmonic sine
+    wosc.LoadTable(spec.data(), 0);
+    spec[3] = 0.5f; // add 2nd harmonic
+    wosc.LoadTable(spec.data(), 1);
+    wosc.SetPhase(0.0f);
+    std::vector<float> wout(kBlock, 0.0f);
+    wosc.Update(wout.data(), kBlock, kInvBlock, 0.5f, 0.0f, 0.5f, zero_pmod.data());
+    CHECK(all_finite(wout));
+    CHECK(rms_energy(wout) > 0.1f);
+
+    // 3. FMOsc (modulator + carrier, both add=false and add=true)
+    FMOsc fm_mod(10000.0f, 20.0f, kSr);
+    FMOsc fm_car(10000.0f, 20.0f, kSr);
+    fm_mod.SetPhase(0.0f);
+    fm_car.SetPhase(0.0f);
+    std::vector<int> pm_sig(kBlock, 0);
+    std::vector<float> fm_out(kBlock, 0.0f);
+    fm_mod.UpdateMod(pm_sig.data(), kBlock, kInvBlock, 0.5f, 0.5f, 0.1f, zero_pmod.data(), false);
+    fm_mod.UpdateMod(pm_sig.data(), kBlock, kInvBlock, 0.5f, 0.5f, 0.1f, zero_pmod.data(), true);
+    fm_car.UpdateCar(fm_out.data(), kBlock, kInvBlock, 0.5f, 0.8f, 0.0f, pm_sig.data(), false);
+    fm_car.UpdateCar(fm_out.data(), kBlock, kInvBlock, 0.5f, 0.8f, 0.0f, pm_sig.data(), true);
+    CHECK(all_finite(fm_out));
+    CHECK(rms_energy(fm_out) > 0.05f);
+
+    // 4. RawSawOsc (audio mode + LFO mode)
+    RawSawOsc rso(10000.0f, 20.0f, kSr);
+    rso.SetPhase(0.0f);
+    std::vector<float> rso_out(kBlock, 0.0f);
+    rso.Update(rso_out.data(), kBlock, kInvBlock, 0.5f, zero_pmod.data());
+    CHECK(all_finite(rso_out));
+    CHECK(rms_energy(rso_out) > 0.1f);
+
+    RawSawOsc rso_lfo(10.0f, 0.1f, kSr);
+    rso_lfo.SetPhase(0.25f);
+    std::vector<float> rso_lfo_out(kBlock, 0.0f);
+    rso_lfo.Update(rso_lfo_out.data(), kBlock, kInvBlock, 0.5f, zero_pmod.data());
+    CHECK(all_finite(rso_lfo_out));
+
+    // 5. SampleOsc (exercises union { icstdsp_int64 idx; unsigned int idxint[2]; } on ARM64)
     constexpr int kWaveLen = 512;
     std::vector<float> wave(kWaveLen + 16, 0.0f);
     for (int i = 0; i < kWaveLen; ++i) {
@@ -152,14 +316,91 @@ void test_audiosynth() {
     CHECK(all_finite(sout));
     CHECK(rms_energy(sout) > 0.2f);
 
-    // 3. MoogFilter
+    // 6. Noise (white + pink)
+    Noise noise;
+    std::vector<float> nout(1024, 0.0f);
+    noise.SetType(0);
+    noise.Update(nout.data(), static_cast<int>(nout.size()));
+    CHECK(all_finite(nout));
+    CHECK(rms_energy(nout) > 0.3f && rms_energy(nout) < 0.9f);
+    noise.SetType(1);
+    noise.Update(nout.data(), static_cast<int>(nout.size()));
+    CHECK(all_finite(nout));
+    CHECK(rms_energy(nout) > 0.1f);
+
+    // 7. RingMod
+    RingMod rm(kSr);
+    std::vector<float> rm_out(kBlock, 0.0f);
+    rm.Update(sine_in.data(), buf.data(), rm_out.data(), kBlock);
+    CHECK(all_finite(rm_out));
+    CHECK(rms_energy(rm_out) > 0.01f);
+
+    // 8. Delay & VarDelay
+    Delay dly(512, kSr);
+    dly.SetType(32);
+    std::vector<float> dly_out(kBlock, 0.0f);
+    dly.Update(sine_in.data(), dly_out.data(), kBlock);
+    CHECK(all_finite(dly_out));
+    CHECK(rms_energy(dly_out) > 0.1f);
+
+    VarDelay vdly(512.0f);
+    std::vector<float> vdly_out(kBlock, 0.0f);
+    vdly.Update(sine_in.data(), vdly_out.data(), kBlock, kInvBlock, 24.5f);
+    CHECK(all_finite(vdly_out));
+    CHECK(rms_energy(vdly_out) > 0.1f);
+
+    // 9. Envelope & Amp
+    Envelope env(1000.0f, 1.0f, 8);
+    env.Preset(0); // standard ADSR
+    env.Event(0);  // keydown
+    std::vector<float> env_out(kBlock, 0.0f);
+    env.Update(env_out.data(), kBlock);
+    CHECK(all_finite(env_out));
+    CHECK(rms_energy(env_out) > 0.01f);
+    env.Event(1);  // keyup
+    env.Update(env_out.data(), kBlock);
+    CHECK(all_finite(env_out));
+
+    Amp amp;
+    amp.SetType(0);
+    std::vector<float> amp_buf = sine_in;
+    amp.Update(amp_buf.data(), kBlock, kInvBlock, 0.5f);
+    CHECK(all_finite(amp_buf));
+    CHECK(rms_energy(amp_buf) > 0.1f);
+
+    // 10. AudioToPM & Hilbert
+    AudioToPM a2pm(kSr, 400.0f);
+    std::vector<int> pm_out(kBlock, 0);
+    a2pm.Update(sine_in.data(), pm_out.data(), kBlock, kInvBlock, 0.5f);
+    bool pm_nonzero = false;
+    for (int v : pm_out) {
+        if (v != 0) { pm_nonzero = true; break; }
+    }
+    CHECK(pm_nonzero);
+
+    Hilbert hilb;
+    std::vector<float> h1(kBlock, 0.0f), h2(kBlock, 0.0f);
+    hilb.Update(sine_in.data(), h1.data(), h2.data(), kBlock);
+    CHECK(all_finite(h1) && all_finite(h2));
+    CHECK(rms_energy(h1) > 0.2f && rms_energy(h2) > 0.2f);
+
+    // 11. Lowpass1, Highpass1, MoogFilter, ChambFilter
+    Lowpass1 lp1(kSr, 20.0f);
+    std::vector<float> lp1_buf = buf;
+    lp1.Update(lp1_buf.data(), kBlock, kInvBlock, 0.5f);
+    CHECK(all_finite(lp1_buf) && rms_energy(lp1_buf) > 0.01f);
+
+    Highpass1 hp1(kSr, 20.0f);
+    std::vector<float> hp1_buf = buf;
+    hp1.Update(hp1_buf.data(), kBlock, kInvBlock, 0.5f);
+    CHECK(all_finite(hp1_buf) && rms_energy(hp1_buf) > 0.01f);
+
     MoogFilter moog(kSr, 20.0f);
     std::vector<float> moog_buf = buf;
     moog.Update(moog_buf.data(), kBlock, kInvBlock, 0.5f, 0.3f);
     CHECK(all_finite(moog_buf));
     CHECK(rms_energy(moog_buf) > 0.01f);
 
-    // 4. ChambFilter (linear + compressed)
     ChambFilter chamb(kSr, 20.0f);
     chamb.SetType(0); // LP
     std::vector<float> chamb_buf = buf;
@@ -172,11 +413,10 @@ void test_audiosynth() {
     CHECK(all_finite(chamb_cmp_buf));
     CHECK(rms_energy(chamb_cmp_buf) > 0.01f);
 
-    std::printf("[PASS] AudioSynth\n");
+    std::printf("[PASS] AudioSynth (all 17 classes)\n");
 }
 
 void test_audioanalysis() {
-    // 1. Fundamental frequency detection on a pure sine wave
     constexpr float kSr = 44100.0f;
     constexpr float kTargetHz = 440.0f;
     constexpr int kSize = 2048;
@@ -184,7 +424,8 @@ void test_audioanalysis() {
     for (int i = 0; i < kSize; ++i) {
         sine[i] = std::sin(2.0f * kPi * kTargetHz * i / kSr);
     }
-    // Biased Cauchy-Schwarz (default, type=2) and YIN (type=3) resolve fundamental without subharmonic ambiguity
+
+    // 1. Fundamental frequency detection on a pure sine wave
     for (int type : {2, 3}) {
         cpx res = AudioAnalysis::fundamental(sine.data(), kSize, type);
         float est_hz = res.re * kSr;
@@ -192,14 +433,43 @@ void test_audioanalysis() {
         CHECK(std::fabs(est_hz - kTargetHz) < 1.0f);
         CHECK(res.im > 0.99f);
     }
-    // Unbiased schemes (type=0,1) should still yield finite frequency and high tonality
     for (int type : {0, 1}) {
         cpx res = AudioAnalysis::fundamental(sine.data(), kSize, type);
         CHECK(std::isfinite(res.re) && res.re > 0.0f);
         CHECK(res.im > 0.99f);
     }
 
-    // 2. LPC analysis + direct-form synthesis round-trip
+    // 2. High-resolution spectral analysis (prespec + spec) + spectralflatness
+    constexpr int kSpecN = 512;
+    std::vector<float> w(kSpecN + 1), dw(kSpecN + 1), rw(kSpecN + 1);
+    float aic[4] = {};
+    BlkDsp::hann(w.data(), kSpecN + 1);
+    AudioAnalysis::prespec(w.data(), dw.data(), rw.data(), aic, kSpecN);
+    std::vector<float> dspec(kSpecN), freq(kSpecN), amp(kSpecN), time(kSpecN), temp(kSpecN);
+    for (int i = 0; i < kSpecN; ++i) {
+        dspec[i] = std::sin(2.0f * kPi * 1000.0f * i / kSr);
+    }
+    AudioAnalysis::spec(dspec.data(), freq.data(), amp.data(), time.data(), kSpecN,
+                        w.data(), dw.data(), rw.data(), temp.data(), aic);
+    int peak_bin = 0;
+    float peak_amp = 0.0f;
+    for (int i = 0; i < kSpecN / 2; ++i) {
+        if (amp[i] > peak_amp) {
+            peak_amp = amp[i];
+            peak_bin = i;
+        }
+    }
+    CHECK(peak_amp > 0.5f);
+    CHECK(std::fabs(freq[peak_bin] * kSr - 1000.0f) < 5.0f);
+
+    std::vector<float> pwr(kSpecN / 2);
+    for (int i = 0; i < kSpecN / 2; ++i) {
+        pwr[i] = amp[i] * amp[i] + 1e-12f;
+    }
+    float sf = AudioAnalysis::spectralflatness(pwr.data(), kSpecN / 2, 0.0f, 0.5f);
+    CHECK(std::isfinite(sf) && sf >= 0.0f && sf < 0.2f); // tonal signal -> low flatness
+
+    // 3. LPC analysis + direct-form (lpdsynth) and lattice (lplsynth) round-trips
     constexpr int kOrder = 8;
     constexpr int kLpcN = 512;
     std::vector<float> orig(kLpcN);
@@ -212,25 +482,63 @@ void test_audioanalysis() {
     std::vector<double> k(kOrder, 0.0);
     BlkDsp::bacorr(rm.data(), orig.data(), kOrder + 1, kLpcN);
     cpx durbin = AudioAnalysis::lpdurbin(a.data(), k.data(), rm.data(), kOrder);
-    CHECK(durbin.re < 1.0f); // stable solution (1.0f indicates unstable)
+    CHECK(durbin.re < 1.0f);
 
-    std::vector<float> proc = orig;
+    std::vector<float> resid = orig;
     std::vector<float> c_ana(kOrder, 0.0f);
-    AudioAnalysis::lpanalyze(proc.data(), c_ana.data(), a.data(), kLpcN, kOrder);
-    CHECK(all_finite(proc));
+    AudioAnalysis::lpanalyze(resid.data(), c_ana.data(), a.data(), kLpcN, kOrder);
+    CHECK(all_finite(resid));
 
-    std::vector<double> c_syn(kOrder, 0.0);
-    AudioAnalysis::lpdsynth(proc.data(), c_syn.data(), a.data(), kLpcN, kOrder);
-    CHECK(all_finite(proc));
-
-    double max_err = 0.0;
+    std::vector<float> dir_syn = resid;
+    std::vector<double> c_dsyn(kOrder, 0.0);
+    AudioAnalysis::lpdsynth(dir_syn.data(), c_dsyn.data(), a.data(), kLpcN, kOrder);
+    CHECK(all_finite(dir_syn));
     for (int i = 0; i < kLpcN; ++i) {
-        double err = std::fabs(static_cast<double>(proc[i]) - static_cast<double>(orig[i]));
-        if (err > max_err) {
-            max_err = err;
-        }
+        CHECK(std::fabs(dir_syn[i] - orig[i]) < 1e-4f);
     }
-    CHECK(max_err < 1e-4);
+
+    std::vector<float> lat_syn = resid;
+    std::vector<double> c_lsyn(kOrder, 0.0);
+    AudioAnalysis::lplsynth(lat_syn.data(), c_lsyn.data(), k.data(), kLpcN, kOrder);
+    CHECK(all_finite(lat_syn));
+    for (int i = 0; i < kLpcN; ++i) {
+        CHECK(std::fabs(lat_syn[i] - orig[i]) < 1e-4f);
+    }
+
+    // 4. Envelope follower, NLMS, zero-crossing counter, transient detector
+    std::vector<float> env_r(kSize, 0.0f);
+    float env_c = 0.0f;
+    AudioAnalysis::envelope(sine.data(), env_r.data(), env_c, kSize, 50.0f, 500.0f, 2);
+    CHECK(all_finite(env_r));
+    CHECK(env_r.back() > 0.5f && env_r.back() <= 1.05f);
+
+    std::vector<float> x(256), y(256), e(256);
+    for (int i = 0; i < 256; ++i) {
+        x[i] = std::sin(2.0f * kPi * 7.0f * i / 256.0f);
+        y[i] = 0.5f * x[i] + (i > 0 ? 0.25f * x[i - 1] : 0.0f);
+    }
+    float nlms_h[3] = {}, nlms_c[2] = {};
+    AudioAnalysis::nlms(e.data(), x.data(), y.data(), nlms_h, nlms_c, 256, 2, 0.5f);
+    CHECK(all_finite(e));
+    CHECK(std::fabs(e.back()) < 0.05f);
+
+    float zc_c = 0.0f;
+    float zc = AudioAnalysis::zerocross(sine.data(), zc_c, kSize);
+    float expected_zc = 2.0f * kTargetHz / kSr;
+    CHECK(std::fabs(zc - expected_zc) < 0.002f);
+
+    std::vector<float> tr_in(512, 0.0f), tr_out(512, 0.0f);
+    for (int i = 200; i < 512; ++i) {
+        tr_in[i] = 0.8f * std::sin(2.0f * kPi * 1000.0f * i / kSr);
+    }
+    float tr_c[3] = {};
+    AudioAnalysis::transamp(tr_in.data(), tr_out.data(), tr_c, 512);
+    CHECK(all_finite(tr_out));
+    float max_tr = 0.0f;
+    for (float v : tr_out) {
+        if (v > max_tr) max_tr = v;
+    }
+    CHECK(max_tr > 1.0f);
 
     std::printf("[PASS] AudioAnalysis\n");
 }
@@ -273,6 +581,7 @@ void test_audiofile() {
 }
 
 void test_neuro() {
+    // 1. Neurons + Axons (FeedForward + BackPropagate)
     Neurons in_layer(4, NT_LIN);
     Neurons hid_layer(6, NT_SIG);
     Neurons out_layer(2, NT_SIG);
@@ -285,22 +594,75 @@ void test_neuro() {
     ax1.Reset(WI_RND);
     ax2.Reset(WI_RND);
 
-    // Neuron indices are 1..k (index 0 is constant bias node)
     in_layer.n[1] = 0.25f;
     in_layer.n[2] = -0.5f;
     in_layer.n[3] = 0.75f;
     in_layer.n[4] = -0.1f;
 
+    float target[2] = {0.5f, -0.5f};
+    for (int iter = 0; iter < 10; ++iter) {
+        ax1.FeedForward();
+        ax2.FeedForward();
+        ax2.BackPropagate(0.1f, target, false);
+        ax1.BackPropagate(0.1f, nullptr, true);
+    }
     ax1.FeedForward();
     ax2.FeedForward();
-
     for (int i = 1; i <= 2; ++i) {
         float y = out_layer.n[i];
-        CHECK(std::isfinite(y));
-        CHECK(y >= -1.0f && y <= 1.0f);
+        CHECK(std::isfinite(y) && y >= -1.0f && y <= 1.0f);
     }
 
-    std::printf("[PASS] Neuro\n");
+    // 2. Kohonen (Learn + GetNode + GetVector + KMeans)
+    Kohonen som(2, 2, 0.2f, 0.01f, 0.0f);
+    float c0[2] = {-1.0f, -1.0f};
+    float c1[2] = {1.0f, 1.0f};
+    for (int i = 0; i < 10; ++i) {
+        som.Learn(c0);
+        som.Learn(c1);
+    }
+    int n0 = som.GetNode(c0);
+    int n1 = som.GetNode(c1);
+    CHECK(n0 >= 0 && n0 < 2 && n1 >= 0 && n1 < 2 && n0 != n1);
+    float wvec[2] = {};
+    som.GetVector(wvec, n0);
+    CHECK(std::isfinite(wvec[0]) && std::isfinite(wvec[1]));
+
+    float km_data[8] = {-1.0f, -1.1f, -0.9f, -1.0f, 1.0f, 1.1f, 0.9f, 1.0f};
+    int km_nodes[4] = {};
+    int iters = som.KMeans(km_data, 4, km_nodes);
+    CHECK(iters >= 0);
+    CHECK(km_nodes[0] == km_nodes[1] && km_nodes[2] == km_nodes[3] && km_nodes[0] != km_nodes[2]);
+
+    // 3. PCA (pcomp + decompose + compose round-trip)
+    constexpr int kVsize = 3;
+    constexpr int kVecs = 8;
+    std::vector<float> pdata(kVsize * kVecs);
+    for (int v = 0; v < kVecs; ++v) {
+        float t = static_cast<float>(v) - 3.5f;
+        pdata[v * kVsize + 0] = 2.0f * t;
+        pdata[v * kVsize + 1] = 1.0f * t + ((v % 2 == 0) ? 0.1f : -0.1f);
+        pdata[v * kVsize + 2] = -0.5f * t;
+    }
+    std::vector<float> pdata_copy = pdata;
+    std::vector<float> pcs(kVsize * 2, 0.0f);
+    std::vector<float> mean(kVsize, 0.0f);
+    std::vector<float> var(2, 0.0f);
+    int ncomp = PCA::pcomp(pcs.data(), mean.data(), var.data(), pdata.data(), kVsize, kVecs, 2);
+    CHECK(ncomp == 2);
+    CHECK(all_finite(pcs) && all_finite(mean) && all_finite(var));
+    CHECK(var[0] > 0.9f); // first component captures dominant variance
+
+    std::vector<float> sample(pdata_copy.begin(), pdata_copy.begin() + kVsize);
+    std::vector<float> work = sample;
+    float weights[2] = {};
+    PCA::decompose(weights, pcs.data(), work.data(), kVsize, 2, mean.data());
+    PCA::compose(work.data(), pcs.data(), weights, kVsize, 2, mean.data());
+    for (int i = 0; i < kVsize; ++i) {
+        CHECK(std::fabs(work[i] - sample[i]) < 1e-4f);
+    }
+
+    std::printf("[PASS] Neuro (Neurons, Axons, Kohonen, PCA)\n");
 }
 
 } // namespace
