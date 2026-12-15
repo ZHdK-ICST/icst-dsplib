@@ -1,302 +1,675 @@
-// SpecMath.h
-//******************** a collection of useful math methods ***********************
-// polynomials are of the form sum(i=0..d){c[i]*x^i} with real coefficients c[i]
-// unless otherwise noted
-//
-// This code is part of the ICST DSP Library version 1.2. It is released
-// under the 2-clause BSD license. Copyright (c) 2008-2010, Zurich
-// University of the Arts, Beat Frei. All rights reserved.
+/**
+ * @file SpecMath.h
+ * @brief Signal-processing mathematical routines: fast approximations, special functions,
+ *        polynomials, interpolation, ODE integration, and analog/digital filter design.
+ *
+ * Polynomials are represented as `sum(i = 0..d) c[i] * x^i` with real coefficients `c[0..d]`
+ * unless noted otherwise.
+ *
+ * This code is part of the ICST DSP Library version 1.2. It is released
+ * under the 2-clause BSD license. Copyright (c) 2008-2010, Zurich
+ * University of the Arts, Beat Frei. All rights reserved.
+ */
 
 #ifndef _ICST_DSPLIB_SPECMATH_INCLUDED
 #define _ICST_DSPLIB_SPECMATH_INCLUDED
 
 namespace icstdsp {		// begin library specific namespace
 
+/**
+ * @brief Static collection of specialized mathematical and filter-design routines.
+ */
 class SpecMath
 {
-//******************************* user methods ***********************************
 public:
-//***	functions	***
-// quick and dirty atan2, if the general shape of atan matters more than values,
-// suitable as a nonlinearity where an unlimited input must be limited by a
-// function that is differentiable everywhere within a half-plane
-// abs error < 0.072, quad version: x[0..3] = qdatan2f(y[0..3], x[0..3])
+/** @name Functions
+ *  @{
+ */
+
+/**
+ * @brief Quick-and-dirty @c atan2(y, x) approximation (scalar).
+ *
+ * Suitable as a smooth nonlinearity where unlimited inputs must be bounded by a function
+ * differentiable everywhere within a half-plane.
+ *
+ * @param[in] y Ordinate.
+ * @param[in] x Abscissa.
+ * @return Approximate `atan2(y, x)` (absolute error `< 0.072`).
+ */
 static float qdatan2f(float y, float x);
+
+/**
+ * @brief Quick-and-dirty @c atan2(y, x) approximation (4-element quad version).
+ * @param[in]     y Four ordinate values `y[0..3]`.
+ * @param[in,out] x Four abscissa values `x[0..3]`; overwritten with `qdatan2f(y[i], x[i])`.
+ * @note Absolute error `< 0.072`.
+ */
 static void qdatan2f(float* y, float* x);
 
-// quick and dirty tanh, a fair compromise of general shape, shape of derivative,
-// and good asymptotic behaviour, suitable as a nonlinearity where an unlimited
-// input must be limited by a function that is differentiable everywhere
-// abs error < 0.0034 (SSE version) or 0.029 (basic version)
-// quad version: x[0..3] = qdtanh(x[0..3])
+/**
+ * @brief Quick-and-dirty @c tanh(x) approximation (scalar).
+ *
+ * Offers a compromise of shape, derivative shape, and asymptotic behavior for smooth limiting.
+ *
+ * @param[in] x Input value.
+ * @return Approximate `tanh(x)` (abs error `< 0.0034` SSE, `< 0.029` scalar).
+ */
 static float qdtanh(float x);
+
+/**
+ * @brief Quick-and-dirty @c tanh(x) approximation (4-element quad version).
+ * @param[in,out] x Four values `x[0..3]`; overwritten with `qdtanh(x[i])`.
+ * @note Absolute error `< 0.0034` (SSE) or `< 0.029` (scalar).
+ */
 static void qdtanh(float* x);
 
-// quick and dirty medium range exp
-// rel error < 1.2e-4 within recommended input range x = 0..10
-// quad version: x[0..3] = qdexp(x[0..3])
+/**
+ * @brief Quick-and-dirty medium-range @c exp(x) approximation (scalar).
+ * @param[in] x Input value (recommended range `0 <= x <= 10`).
+ * @return Approximate `exp(x)` (relative error `< 1.2e-4` for `0 <= x <= 10`).
+ */
 static float qdexp(float x);
+
+/**
+ * @brief Quick-and-dirty medium-range @c exp(x) approximation (4-element quad version).
+ * @param[in,out] x Four values `x[0..3]` (recommended `0 <= x[i] <= 10`); overwritten with `qdexp(x[i])`.
+ * @note Relative error `< 1.2e-4` within `0 <= x <= 10`.
+ */
 static void qdexp(float* x);
 
-// fast medium range exp
-// rel error < 2.3e-6 within recommended input range x = 0..10
-// quad version: x[0..3] = fexp(x[0..3])
+/**
+ * @brief Fast medium-range @c exp(x) approximation (scalar).
+ * @param[in] x Input value (recommended range `0 <= x <= 10`).
+ * @return Approximate `exp(x)` (relative error `< 2.3e-6` for `0 <= x <= 10`).
+ */
 static float fexp(float x);
+
+/**
+ * @brief Fast medium-range @c exp(x) approximation (4-element quad version).
+ * @param[in,out] x Four values `x[0..3]` (recommended `0 <= x[i] <= 10`); overwritten with `fexp(x[i])`.
+ * @note Relative error `< 2.3e-6` within `0 <= x <= 10`.
+ */
 static void fexp(float* x);
 
-// inverse hyperbolic sine
+/** @brief Inverse hyperbolic sine (`float`). @param[in] x Input value. @return `asinh(x)`. */
 static float asinhf(float x);
+/** @brief Inverse hyperbolic sine (`double`). @param[in] x Input value. @return `asinh(x)`. */
 static double asinh(double x);
 
-// inverse hyperbolic cosine
+/** @brief Inverse hyperbolic cosine (`float`). @param[in] x Input value (`>= 1`). @return `acosh(x)`. */
 static float acoshf(float x);
+/** @brief Inverse hyperbolic cosine (`double`). @param[in] x Input value (`>= 1`). @return `acosh(x)`. */
 static double acosh(double x);
 
-// inverse hyperbolic tangent
+/** @brief Inverse hyperbolic tangent (`float`). @param[in] x Input value (`|x| < 1`). @return `atanh(x)`. */
 static float atanhf(float x);
+/** @brief Inverse hyperbolic tangent (`double`). @param[in] x Input value (`|x| < 1`). @return `atanh(x)`. */
 static double atanh(double x);
 
-// error function
+/**
+ * @brief Error function (`float`).
+ * @param[in] x Input value.
+ * @return `erf(x)`.
+ * @note Consider erfcf() for tail precision and probit() for the inverse.
+ */
 static float erff(float x);
+
+/**
+ * @brief Error function (`double`).
+ * @param[in] x Input value.
+ * @return `erf(x)`.
+ * @note Consider erfc() for tail precision and probit() for the inverse.
+ */
 static double erf(double x);
 
-// error function complement
+/**
+ * @brief Complementary error function (`float`).
+ * @param[in] x Input value.
+ * @return `erfc(x)`.
+ * @note Use `erfcf(-x)` instead of `2 - erfcf(x)` for `x << 0` to avoid cancellation.
+ *       If tail resolution is not needed, erff() is roughly twice as fast.
+ */
 static float erfcf(float x);
+
+/**
+ * @brief Complementary error function (`double`).
+ * @param[in] x Input value.
+ * @return `erfc(x)`.
+ * @note Use `erfc(-x)` instead of `2 - erfc(x)` for `x << 0` to avoid cancellation.
+ *       If tail resolution is not needed, erf() is roughly twice as fast.
+ */
 static double erfc(double x);
 
-// probit function (inverse CDF of the standard normal distribution)
-// x = 0..1
+/**
+ * @brief Probit function (inverse CDF of the standard normal distribution).
+ * @param[in] x Probability in `[0, 1]`.
+ * @return `probit(x) = sqrt(2) * erf^-1(2*x - 1)`.
+ */
 static float probit(float x);
 
-// natural logarithm of the gamma function
-// x > 0, float version: rel + abs error < 3e-7
+/**
+ * @brief Natural logarithm of the gamma function (`float`).
+ * @param[in] x Positive input (`x > 0`).
+ * @return `ln(Gamma(x))` (relative + absolute error `< 3e-7`).
+ */
 static float gammalnf(float x);
+
+/**
+ * @brief Natural logarithm of the gamma function (`double`).
+ * @param[in] x Positive input (`x > 0`).
+ * @return `ln(Gamma(x))`.
+ */
 static double gammaln(double x);
 
-// regularized gamma function P(x,y)
-// 1e6 > x > 0, y >= 0, return -1 on failure
+/**
+ * @brief Regularized lower incomplete gamma function `P(x, y)`.
+ * @param[in] x Shape parameter (`0 < x < 1e6`).
+ * @param[in] y Upper integration limit (`y >= 0`).
+ * @return `P(x, y)` on success, or `-1.0f` if arguments are out of range.
+ * @note Iterative implementation; can be slow for large @p x very close to @p y.
+ */
 static float rgamma(float x, float y);
 
-// regularized beta function I(x,a,b)
-// x = 0..1, 1e6 > a > 0, 1e6 > b > 0, return -1 on failure
+/**
+ * @brief Regularized incomplete beta function `I(x, a, b)`.
+ * @param[in] x Evaluation point in `[0, 1]`.
+ * @param[in] a Shape parameter (`0 < a < 1e6`).
+ * @param[in] b Shape parameter (`0 < b < 1e6`).
+ * @return `I(x, a, b)` on success, or `-1.0f` if arguments are out of range.
+ * @note Iterative implementation; can be slow when @p a or @p b are large and output is near `0.5`.
+ */
 static float rbeta(float x, float a, float b);
 
-// bessel function of the first kind Jn(x)
+/**
+ * @brief Bessel function of the first kind `J_n(x)`.
+ * @param[in] x Argument.
+ * @param[in] n Order.
+ * @return `J_n(x)`.
+ */
 static float bessj(float x, int n);
 
-// fast rounding double to int conversion, x = -2^31..2^31-1
+/**
+ * @brief Fast rounding `double` to `int` conversion.
+ * @param[in] x Input value in `[-2^31, 2^31 - 1]`.
+ * @return Nearest integer to @p x (independent of FPU/SSE rounding mode).
+ */
 static int fdtoi(double x);
 
-// fast truncating double to int conversion, x = -2^31..2^31-1
+/**
+ * @brief Fast truncating `double` to `int` conversion (toward zero).
+ * @param[in] x Input value in `[-2^31, 2^31 - 1]`.
+ * @return Integer between `0` and @p x closest to @p x.
+ */
 static int ffdtoi(double x);
 
-// fast truncating split into integer and fractional part, x = 0..2^31-1
-// return integer part, replace x by fractional part (0..1)
+/**
+ * @brief Fast truncating split of a non-negative `double` into integer and fractional parts.
+ * @param[in,out] x Input value in `[0, 2^31 - 1]`; overwritten with its fractional part in `[0, 1)`.
+ * @return Largest integer `<= x`.
+ */
 static int fsplit(double &x);
 
-// find root of a function by bisection
-// input:	f		=	pointer to the function "func" which has the form
-//						"float myfunc(float x, float* p, int n)" with p
-//						independent of x
-//			p		=	parameters passed to "func"
-//			n		=	number of parameters
-//			xmax	=	maximum x included in the search
-//			xmin	=	minimum x included in the search
-//			maxerr	=	maximum absolute error of root,
-//						0: highest precision, >0: faster			
-// output:	x for which func(x) = 0
-// NOTE: xmax and xmin must produce non-zero function values of opposite sign
-//		 (otherwise, the function terminates but the root may be incorrect)
+/**
+ * @brief Finds a root of a scalar function by bisection.
+ * @param[in] f      Callback of signature `float myfunc(float x, float* p, int n)` with @p p independent of @c x.
+ * @param[in] p      Parameter array `p[0..n-1]` forwarded to @p f.
+ * @param[in] n      Number of parameters in @p p.
+ * @param[in] xmax   Upper bound of the search interval.
+ * @param[in] xmin   Lower bound of the search interval.
+ * @param[in] maxerr Maximum absolute root error (`0` for highest precision, `> 0` for faster convergence).
+ * @return Root `x` where `f(x, p, n) == 0`.
+ * @note @p xmax and @p xmin must yield non-zero function values of opposite sign; bisection guarantees
+ *       termination within a fixed upper bound of evaluations.
+ */
 static float froot(	float (*f)(float,float*,int), float* p, int n,
 					float xmax, float xmin, float maxerr=0			);
 
-//***	polynomials	***
-// find complex roots r[re(0) im(0)..re(d-1) im(d-1)] of polynomial with real
-// coefficients c[0..d], return root count(-1: pathologic case), very fast!
+/** @} */
+
+/** @name Polynomials
+ *  Power-series form: `sum(i = 0..d) c[i] * x^i`.
+ *  Chebyshev-series form: `sum(i = 0..d) c[i] * T_i(x)` where `T_i` is the i-th Chebyshev polynomial of the first kind.
+ *  @{
+ */
+
+/**
+ * @brief Finds all complex roots of a real polynomial (`float` coefficients).
+ * @param[in]  c Real polynomial coefficients `c[0..d]`.
+ * @param[out] r Complex roots `r[0..2*d-1]` interleaved as `{re0, im0, ..., re_{d-1}, im_{d-1}}`.
+ * @param[in]  d Polynomial degree.
+ * @return Number of roots found, or `-1` in pathologic cases.
+ * @note Tailored for real-time DSP with guaranteed finite runtime. Prefer the `double*` overload
+ *       by default unless speed outweighs precision and roots are well separated.
+ */
 static int roots(float* c, float* r, int d);
+
+/**
+ * @brief Finds all complex roots of a real polynomial (`double` coefficients; recommended default).
+ * @param[in]  c Real polynomial coefficients `c[0..d]`.
+ * @param[out] r Complex roots `r[0..2*d-1]` interleaved as `{re0, im0, ..., re_{d-1}, im_{d-1}}`.
+ * @param[in]  d Polynomial degree.
+ * @return Number of roots found, or `-1` in pathologic cases.
+ */
 static int roots(double* c, float* r, int d);
 
-// construct polynomial from d complex roots r[re(0) im(0)..re(d-1) im(d-1)]
-// -> complex coefficients separated into real set cre[0..d] and imaginary
-// set cim[0..d], normalization: cre[d]=1, cim[d]=0 
+/**
+ * @brief Constructs a monic polynomial from @p d complex roots (`cre[d] = 1`, `cim[d] = 0`).
+ * @param[out] cre Real parts of polynomial coefficients `cre[0..d]`.
+ * @param[out] cim Imaginary parts of polynomial coefficients `cim[0..d]`.
+ * @param[in]  r   Interleaved complex roots `r[0..2*d-1] = {re0, im0, ..., re_{d-1}, im_{d-1}}`.
+ * @param[in]  d   Number of roots (polynomial degree).
+ */
 static void roottops(double* cre, double* cim, float* r, int d);
 
-// symbolic addition of polynomials a[0..da] + b[0..db] -> a[0..max(da,db)]
+/**
+ * @brief Symbolic polynomial addition `a <- a + b` (`float`).
+ * @param[in,out] a  Polynomial coefficients; must hold at least `max(da, db) + 1` elements.
+ * @param[in]     da Degree of @p a.
+ * @param[in]     b  Polynomial coefficients `b[0..db]`.
+ * @param[in]     db Degree of @p b.
+ */
 static void addpoly(float* a, int da, float* b, int db);
+
+/**
+ * @brief Symbolic polynomial addition `a <- a + b` (`double`).
+ * @param[in,out] a  Polynomial coefficients; must hold at least `max(da, db) + 1` elements.
+ * @param[in]     da Degree of @p a.
+ * @param[in]     b  Polynomial coefficients `b[0..db]`.
+ * @param[in]     db Degree of @p b.
+ */
 static void addpoly(double* a, int da, double* b, int db);
 
-// symbolic subtraction of polynomials a[0..da] - b[0..db] -> a[0..max(da,db)]
+/**
+ * @brief Symbolic polynomial subtraction `a <- a - b` (`float`).
+ * @param[in,out] a  Polynomial coefficients; must hold at least `max(da, db) + 1` elements.
+ * @param[in]     da Degree of @p a.
+ * @param[in]     b  Polynomial coefficients `b[0..db]`.
+ * @param[in]     db Degree of @p b.
+ */
 static void subpoly(float* a, int da, float* b, int db);
+
+/**
+ * @brief Symbolic polynomial subtraction `a <- a - b` (`double`).
+ * @param[in,out] a  Polynomial coefficients; must hold at least `max(da, db) + 1` elements.
+ * @param[in]     da Degree of @p a.
+ * @param[in]     b  Polynomial coefficients `b[0..db]`.
+ * @param[in]     db Degree of @p b.
+ */
 static void subpoly(double* a, int da, double* b, int db);
 
-// symbolic multiplication of polynomial with constant a*c[0..d] -> c[0..d]
+/**
+ * @brief Symbolic polynomial multiplication by a scalar `c <- a * c` (`float`).
+ * @param[in,out] c Polynomial coefficients `c[0..d]`.
+ * @param[in]     a Scalar multiplier.
+ * @param[in]     d Polynomial degree.
+ */
 static void mulpoly(float* c, float a, int d);
+
+/**
+ * @brief Symbolic polynomial multiplication by a scalar `c <- a * c` (`double`).
+ * @param[in,out] c Polynomial coefficients `c[0..d]`.
+ * @param[in]     a Scalar multiplier.
+ * @param[in]     d Polynomial degree.
+ */
 static void mulpoly(double* c, double a, int d);
 
-// symbolic polynomial multiplication a[0..da] x b[0..db] -> a[0..da+db]
+/**
+ * @brief Symbolic polynomial multiplication `a <- a * b` (`float`).
+ * @param[in,out] a  Input `a[0..da]`; overwritten with product `a[0..da+db]`.
+ * @param[in]     da Degree of @p a.
+ * @param[in]     b  Polynomial `b[0..db]`.
+ * @param[in]     db Degree of @p b.
+ * @note Ensure @p a has space for `da + db + 1` elements.
+ */
 static void pmulpoly(float* a, int da, float* b, int db);
+
+/**
+ * @brief Symbolic polynomial multiplication `a <- a * b` (`double`).
+ * @param[in,out] a  Input `a[0..da]`; overwritten with product `a[0..da+db]`.
+ * @param[in]     da Degree of @p a.
+ * @param[in]     b  Polynomial `b[0..db]`.
+ * @param[in]     db Degree of @p b.
+ * @note Ensure @p a has space for `da + db + 1` elements.
+ */
 static void pmulpoly(double* a, int da, double* b, int db);
 
-// symbolic scaling of polynomial c[0..d] -> a^i*c[0..i..d]
+/**
+ * @brief Symbolic argument scaling `c[i] <- a^i * c[i]` (`float`).
+ * @param[in,out] c Polynomial coefficients `c[0..d]`.
+ * @param[in]     a Scaling constant.
+ * @param[in]     d Polynomial degree.
+ */
 static void scalepoly(float* c, float a, int d);
+
+/**
+ * @brief Symbolic argument scaling `c[i] <- a^i * c[i]` (`double`).
+ * @param[in,out] c Polynomial coefficients `c[0..d]`.
+ * @param[in]     a Scaling constant.
+ * @param[in]     d Polynomial degree.
+ */
 static void scalepoly(double* c, double a, int d);
 
-// symbolic substitution of polynomials
-// replace x of polynomial a[0..da] with polynomial b[0..db] -> a[0..da*db]
+/**
+ * @brief Symbolic polynomial composition `a(x) <- a(b(x))` (`float`).
+ * @param[in,out] a  Input `a[0..da]`; overwritten with `a[0..da*db]`.
+ * @param[in]     da Degree of @p a.
+ * @param[in]     b  Substitution polynomial `b[0..db]`.
+ * @param[in]     db Degree of @p b.
+ * @note Ensure @p a has space for `da * db + 1` elements.
+ */
 static void sspoly(float* a, int da, float* b, int db);
+
+/**
+ * @brief Symbolic polynomial composition `a(x) <- a(b(x))` (`double`).
+ * @param[in,out] a  Input `a[0..da]`; overwritten with `a[0..da*db]`.
+ * @param[in]     da Degree of @p a.
+ * @param[in]     b  Substitution polynomial `b[0..db]`.
+ * @param[in]     db Degree of @p b.
+ * @note Ensure @p a has space for `da * db + 1` elements.
+ */
 static void sspoly(double* a, int da, double* b, int db);
-	
-// reverse polynomial c[0..d]
+
+/** @brief Reverses coefficient order of polynomial `c[0..d]` (`float`). @param[in,out] c Coefficients `c[0..d]`. @param[in] d Degree. */
 static void revpoly(float* c, int d);
+/** @brief Reverses coefficient order of polynomial `c[0..d]` (`double`). @param[in,out] c Coefficients `c[0..d]`. @param[in] d Degree. */
 static void revpoly(double* c, int d);
 
-// symbolic differentiation of polynomial c[0..d] -> c[0..d]
+/**
+ * @brief Symbolic polynomial differentiation (`float`); sets `c[d] = 0`.
+ * @param[in,out] c Polynomial coefficients `c[0..d]`.
+ * @param[in]     d Degree of the input polynomial.
+ */
 static void diffpoly(float* c, int d);
+
+/**
+ * @brief Symbolic polynomial differentiation (`double`); sets `c[d] = 0`.
+ * @param[in,out] c Polynomial coefficients `c[0..d]`.
+ * @param[in]     d Degree of the input polynomial.
+ */
 static void diffpoly(double* c, int d);
 
-// symbolic integration of polynomial c[0..d-1] -> c[0..d]
+/**
+ * @brief Symbolic polynomial integration `c[0..d-1] -> c[0..d]` (`float`).
+ * @param[in,out] c Input coefficients `c[0..d-1]`; overwritten with integrated polynomial `c[0..d]`.
+ * @param[in]     d Degree of the *output* polynomial.
+ */
 static void integratepoly(float* c, int d);
+
+/**
+ * @brief Symbolic polynomial integration `c[0..d-1] -> c[0..d]` (`double`).
+ * @param[in,out] c Input coefficients `c[0..d-1]`; overwritten with integrated polynomial `c[0..d]`.
+ * @param[in]     d Degree of the *output* polynomial.
+ */
 static void integratepoly(double* c, int d);
 
-// coefficients of d-th degree chebyshev polynomial -> c[0..d]			
+/**
+ * @brief Computes power-series coefficients of the @p d-th degree Chebyshev polynomial of the first kind `T_d(x)`.
+ * @param[out] c Coefficients `c[0..d]`.
+ * @param[in]  d Polynomial degree.
+ */
 static void chebypoly(double* c, int d);
-													
-// d-th degree chebyshev series to power series coefficients c[0..d] 
+
+/**
+ * @brief Converts a @p d-th degree Chebyshev series to power-series coefficients in place.
+ * @param[in,out] c Chebyshev coefficients `c[0..d]`; overwritten with power-series coefficients.
+ * @param[in]     d Series degree.
+ */
 static void chebytops(double* c, int d);
 
-// d-th degree power series to chebyshev series coefficients c[0..d]
+/**
+ * @brief Converts a @p d-th degree power series to Chebyshev-series coefficients in place.
+ * @param[in,out] c Power-series coefficients `c[0..d]`; overwritten with Chebyshev coefficients.
+ * @param[in]     d Series degree.
+ */
 static void pstocheby(double* c, int d);
-											 										
-//***	interpolation	***
-// return linear interpolated value of y(x)
-// specify y[0..1] = y0,y1 at x = 0,1 and x = 0..1
+
+/** @} */
+
+/** @name Interpolation
+ *  @{
+ */
+
+/**
+ * @brief Linear interpolation of `y(x)` for `x` in `[0, 1]`.
+ * @param[in] y Endpoint values `y[0..1] = {y(0), y(1)}`.
+ * @param[in] x Interpolation position in `[0, 1]`.
+ * @return Linearly interpolated value `y(x)`.
+ * @note Use fsplit() to split a fractional index into base index and @p x.
+ */
 static float fitlin(float* y, float x);
 
-// (re,im)=(xext,yext) of parabola y(x) given y(-1),y(0),y(1), no extremum:(0,y0) 				
+/**
+ * @brief Fits a parabola through `(-1, ym1)`, `(0, y0)`, `(1, y1)` and returns its extremum.
+ * @param[in] ym1 Value `y(-1)`.
+ * @param[in] y0  Value `y(0)`.
+ * @param[in] y1  Value `y(1)`.
+ * @return `cpx` `{x_ext, y_ext}`, or `{0, y0}` if no extremum lies in `[-1, 1]`.
+ */
 static cpx paraext(float ym1, float y0, float y1);	
 
-// fill c with coefficients of y(x) = c[0] + c[1]*x + c[2]*x^2 + c[3]*x^3 such
-// that y(x) is an interpolation function for x = x0..x1 that goes through
-// (x0,y0) and (x1,y1) with continuous gradients at these points
-// 1st version: specify gradients m0 and m1
-// 2nd version: specify y[0..3] = ym1,y0,y1,y2 at x[0..3] = xm1,x0,x1,x2
-// 3rd version: fast 2nd version with constant interval x[0..3]=(-1,0,1,2)
-// 4th version: as 3rd version, returns interpolated value at specified x = 0..1
+/**
+ * @brief Fits a cubic polynomial `c[0] + c[1]*x + c[2]*x^2 + c[3]*x^3` through two points with explicit gradients.
+ * @param[out] c  Cubic coefficients `c[0..3]`.
+ * @param[in]  x0 Abscissa of point 1.
+ * @param[in]  y0 Ordinate of point 1.
+ * @param[in]  m0 Gradient at point 1.
+ * @param[in]  x1 Abscissa of point 2.
+ * @param[in]  y1 Ordinate of point 2.
+ * @param[in]  m1 Gradient at point 2.
+ * @note Best accuracy is obtained in `[x0, x1]`.
+ */
 static void fitcubic(double* c, float x0, float y0, float m0, 
 						float x1, float y1, float m1);
+
+/**
+ * @brief Fits a cubic polynomial through `(x[1], y[1])` and `(x[2], y[2])` with continuous gradients from 4 arbitrary points.
+ * @param[out] c Cubic coefficients `c[0..3]`.
+ * @param[in]  x Four abscissas `x[0..3] = {xm1, x0, x1, x2}`.
+ * @param[in]  y Four ordinates `y[0..3] = {ym1, y0, y1, y2}`.
+ * @note Best accuracy is obtained in `[x[1], x[2]]`.
+ */
 static void fitcubic(double* c, float* x, float* y);
+
+/**
+ * @brief Fast cubic fit for unit-spaced abscissas `x = {-1, 0, 1, 2}` (`float` coefficients).
+ * @param[out] c Cubic coefficients `c[0..3]`.
+ * @param[in]  y Four ordinates `y[0..3] = {y(-1), y(0), y(1), y(2)}`.
+ * @note Best accuracy is obtained in `[0, 1]`.
+ */
 static void fitcubic(float* c, float* y);
+
+/**
+ * @brief Fast cubic interpolation at `x` in `[0, 1]` for unit-spaced abscissas `{-1, 0, 1, 2}`.
+ * @param[in] y Four ordinates `y[0..3] = {y(-1), y(0), y(1), y(2)}`.
+ * @param[in] x Evaluation point in `[0, 1]`.
+ * @return Interpolated value `y(x)`.
+ * @note Use fsplit() to split a fractional index into base index and @p x.
+ */
 static float fitcubic(float* y, float x);
 
-// fill c with coefficients of chebychev approximation of tabulated y(-1..1):
-// ye(x) = sum(i=0..d){c[i]*T[i](x)}, return error relative to max|y|														
+/**
+ * @brief Computes a @p d-th degree Chebyshev approximation of uniformly tabulated `y(x)` on `[-1, 1]`.
+ *
+ * Approximates `y(x) ~ sum(i = 0..d) c[i] * T_i(x)`.
+ *
+ * @param[out] c    Chebyshev coefficients `c[0..d]`.
+ * @param[in]  d    Approximation degree.
+ * @param[in]  y    Tabulated values `y[0..size-1]` uniformly spaced over `x = -1..1`.
+ * @param[in]  size Number of tabulated points.
+ * @return Approximation error relative to `max |y|`.
+ * @note Use BlkDsp::maplin() for arbitrary x-ranges, BlkDsp::polyfit() for noisy/irregular data,
+ *       and chebytops() to convert the Chebyshev series to a power-series polynomial.
+ */
 static float chebyapprox(double* c, int d, float* y, int size);
 
-//***	differential equations	***
-// approximate deltay using the classic 4th order runge-kutta algorithm so that
-// y(x + deltax) = y(x) + deltay given the equation dy/dx = func(y(x),p[0..n-1])
-// with p independent of x
-// input:	y		=	current value of y(x)
-//			deltax	=	integration step
-//			f		=	pointer to the function "func" which has the form
-//						"float myfunc(float y, float* p, int n)"
-//			p		=	parameters passed to "func"
-//			n		=	number of parameters
-// output:	return deltay
-// usage:	define function "func" as described above
-//			set y to initial value
-//			repeat y += rk4(myfunc,p,n,y,deltax) to get consecutive y values
-// notes:	handle systems of differential equations as follows:
-//			-	call rk4 for each equation passing all system variables y0,y1,..
-//				in p excluding the one that is the y of the current call,
-//				save the deltay without updating the system variables
-//			-	update all system variables at once by adding the deltay 
-//			if "func" has to be time-dependent, create a new system variable t
-//			with equation dt/dx = 1.0f and pass it to "func" in p
+/** @} */
+
+/** @name Differential Equations
+ *  @{
+ */
+
+/**
+ * @brief Computes one step `deltay` using the classic 4th-order Runge-Kutta (RK4) method.
+ *
+ * Approximates `y(x + deltax) = y(x) + deltay` for `dy/dx = func(y(x), p[0..n-1])` with @p p independent of `x`.
+ *
+ * Usage:
+ * 1. Define `float myfunc(float y, float* p, int n)`.
+ * 2. Initialize `y`.
+ * 3. Repeatedly execute `y += SpecMath::rk4(myfunc, p, n, y, deltax)`.
+ *
+ * @param[in] f      Derivative callback `float myfunc(float y, float* p, int n)`.
+ * @param[in] p      Parameter array `p[0..n-1]` passed to @p f.
+ * @param[in] n      Number of parameters in @p p.
+ * @param[in] y      Current state value `y(x)`.
+ * @param[in] deltax Integration step size.
+ * @return State increment `deltay`.
+ * @note For coupled ODE systems: call rk4() for each variable (passing the other variables in @p p)
+ *       and save each `deltay` before updating all variables simultaneously. For time-dependent
+ *       systems, add a state variable `t` with `dt/dx = 1.0f`.
+ */
 static float rk4(	float (*f)(float,float*,int), float* p, int n,
 					float y, float deltax							);
-												
-//***	filter design	***
-// find coefs of bilinear (b[0] + b[1]z^-1)/(1 + a[1]z^-1) that realizes a
-// filter with -3dbcorner/shelvingmidpoint frequency fc (relative to fs)
-// type: 0=lowpass, 2=highpass, 4=lowshelf, 5=highshelf, 7=allpass
-// dbgain = shelving gain in dB
+
+/** @} */
+
+/** @name Filter Design
+ *  General-purpose discrete-time 2nd-order filters are obtained by designing a continuous-time
+ *  filter (dsbilin(), dsbiquad()) and transforming it via stoz(). Design filters of order > 2
+ *  as a cascade of 1st- and 2nd-order sections using fqbutter(), fqbessel(), or fqcheby()
+ *  followed by fqlowpass(), fqhighpass(), or fqbandpass().
+ *  @{
+ */
+
+/**
+ * @brief Designs a discrete-time 1st-order filter `H(z) = (b[0] + b[1]*z^-1) / (1 + a[1]*z^-1)`.
+ * @param[out] a      Denominator coefficients `a[0..1]` (`a[0] = 1`).
+ * @param[out] b      Numerator coefficients `b[0..1]`.
+ * @param[in]  fc     -3 dB corner or shelving midpoint frequency as a fraction of the sample rate.
+ * @param[in]  type   Filter type: `0` lowpass, `2` highpass, `4` low shelf, `5` high shelf, `7` allpass.
+ * @param[in]  dbgain Shelving gain in dB (default: `0`).
+ */
 static void dzbilin(float* a, float* b, float fc, int type, float dbgain=0);
 
-// find coefs of biquad (b[0] + b[1]z^-1 + b[2]z^-2)/(1 + a[1]z^-1 + a[2]z^-2)
-// of an audio equalizer filter with -3dbcorner/center/shelvingmidpoint frequency
-// fc (relative to fs) and quality factor (>0) or -bandwidth in octaves (<=0) qbw,
-// type: 0=lowpass, 1=bandpass, 2=highpass, 3=notch, 4=lowshelf, 5=highshelf,
-// 6=peaking, 7=allpass, dbgain = peaking/shelving gain in dB
-// based on: EQ cookbook formulae by Robert Bristow-Johnson
+/**
+ * @brief Designs a discrete-time audio EQ biquad `H(z) = (b[0] + b[1]*z^-1 + b[2]*z^-2) / (1 + a[1]*z^-1 + a[2]*z^-2)`.
+ *
+ * Based on the Audio EQ Cookbook formulae by Robert Bristow-Johnson.
+ *
+ * @param[out] a      Denominator coefficients `a[0..2]` (`a[0] = 1`).
+ * @param[out] b      Numerator coefficients `b[0..2]`.
+ * @param[in]  fc     -3 dB corner / center / shelving midpoint frequency as a fraction of the sample rate.
+ * @param[in]  qbw    Quality factor if `> 0`, or `-bandwidth` in octaves if `<= 0`.
+ * @param[in]  type   Filter type: `0` lowpass, `1` bandpass, `2` highpass, `3` notch,
+ *                    `4` low shelf, `5` high shelf, `6` peaking, `7` allpass.
+ * @param[in]  dbgain Peaking / shelving gain in dB (default: `0`).
+ */
 static void eqzbiquad(double* a, double* b, float fc, float qbw, int type,
 						float dbgain=0);
 
-// convert continuous to discrete time transfer function by applying the
-// bilinear z-transform, fs = sample rate
-// G(s) = (d[order]s^order +...+ d[0])/(c[order]s^order +...+ c[0])
-// H(z) = (b[0] +...+ b[order]z^-order)/(1 + a[1]z^-1 +...+ a[order]z^-order)
+/**
+ * @brief Converts a continuous-time transfer function to discrete time via the bilinear z-transform.
+ *
+ * Transforms `G(s) = (d[0] + ... + d[order]*s^order) / (c[0] + ... + c[order]*s^order)`
+ * into `H(z) = (b[0] + ... + b[order]*z^-order) / (1 + a[1]*z^-1 + ... + a[order]*z^-order)`.
+ *
+ * @param[out] a     Discrete-time denominator coefficients `a[0..order]` (`a[0] = 1`).
+ * @param[out] b     Discrete-time numerator coefficients `b[0..order]`.
+ * @param[in]  c     Continuous-time denominator coefficients `c[0..order]`.
+ * @param[in]  d     Continuous-time numerator coefficients `d[0..order]`.
+ * @param[in]  order Transfer-function order.
+ * @param[in]  fs    Sample rate in Hz.
+ */
 static void stoz(double* a, double* b, float* c, float* d, int order,
 				 float fs);
 
-// find coefficients of bilinear (b[1]s + b[0])/(s + a[0]) that realizes a
-// filter with -3dbcorner/shelvingmidpoint frequency fc
-// type: 0=lowpass, 2=highpass, 4=lowshelf, 5=highshelf, 7=allpass
-// dbgain = shelving gain in dB
+/**
+ * @brief Designs a continuous-time 1st-order filter `G(s) = (b[0] + b[1]*s) / (a[0] + s)`.
+ * @param[out] a      Denominator coefficients `a[0..1]` (`a[1] = 1`).
+ * @param[out] b      Numerator coefficients `b[0..1]`.
+ * @param[in]  fc     -3 dB corner or shelving midpoint frequency in Hz.
+ * @param[in]  type   Filter type: `0` lowpass, `2` highpass, `4` low shelf, `5` high shelf, `7` allpass.
+ * @param[in]  dbgain Shelving gain in dB (default: `0`).
+ */
 static void dsbilin(float* a, float* b, float fc, int type, float dbgain=0);
 
-// find coefs of biquad (b[2]s^2 + b[1]s + b[0])/(s^2 + a[1]s + a[0]) that
-// realizes a filter with -3dbcorner/center/shelvingmidpoint frequency fc
-// and quality factor (>0) or -bandwidth in octaves (<=0) qbw
-// type: 0=lowpass, 1=bandpass, 2=highpass, 3=notch, 4=lowshelf, 5=highshelf,
-// 6=peaking, 7=allpass, dbgain = peaking/shelving gain in dB
+/**
+ * @brief Designs a continuous-time 2nd-order filter `G(s) = (b[0] + b[1]*s + b[2]*s^2) / (a[0] + a[1]*s + s^2)`.
+ * @param[out] a      Denominator coefficients `a[0..2]` (`a[2] = 1`).
+ * @param[out] b      Numerator coefficients `b[0..2]`.
+ * @param[in]  fc     -3 dB corner / center / shelving midpoint frequency in Hz.
+ * @param[in]  qbw    Quality factor if `> 0`, or `-bandwidth` in octaves if `<= 0`.
+ * @param[in]  type   Filter type: `0` lowpass, `1` bandpass, `2` highpass, `3` notch,
+ *                    `4` low shelf, `5` high shelf, `6` peaking, `7` allpass.
+ * @param[in]  dbgain Peaking / shelving gain in dB (default: `0`).
+ */
 static void dsbiquad(float* a, float* b, float fc, float qbw, int type,
 					 float dbgain=0);
 
-// calculate corner frequencies f[0..d/2-1] (d even) resp. f[0..(d-1)/2] (d odd)
-// and quality factors q[0..d/2-1] (d even) resp. f[0..(d-1)/2] (d odd) of a
-// d-th degree butterworth lowpass filter with corner frequency = 1 realized as
-// a series of 2nd-degree lowpass filters, note: the last stage of odd degree
-// filters is a 1st-order lowpass which is assigned a quality factor of 0
+/**
+ * @brief Computes normalized (fc = 1 Hz) Butterworth lowpass cascade stage frequencies and Q factors.
+ * @param[out] f Corner frequencies `f[0..N-1]`, where `N = d/2` (even @p d) or `(d+1)/2` (odd @p d).
+ * @param[out] q Quality factors `q[0..N-1]`.
+ * @param[in]  d Filter order.
+ * @note All stages are 2nd-order except the final stage of odd-order filters, which is 1st-order with `q = 0`.
+ */
 static void fqbutter(float* f, float* q, int d);
 
-// calculate corner frequencies f[0..d/2-1] (d even) resp. f[0..(d-1)/2] (d odd)
-// and quality factors q[0..d/2-1] (d even) resp. f[0..(d-1)/2] (d odd) of a
-// d-th degree bessel lowpass filter with corner frequency = 1 realized as
-// a series of 2nd-degree lowpass filters, note: the last stage of odd degree
-// filters is a 1st-order lowpass which is assigned a quality factor of 0
+/**
+ * @brief Computes normalized (fc = 1 Hz) Bessel lowpass cascade stage frequencies and Q factors.
+ * @param[out] f Corner frequencies `f[0..N-1]`, where `N = d/2` (even @p d) or `(d+1)/2` (odd @p d).
+ * @param[out] q Quality factors `q[0..N-1]`.
+ * @param[in]  d Filter order (`d <= 10`).
+ * @note All stages are 2nd-order except the final stage of odd-order filters, which is 1st-order with `q = 0`.
+ */
 static void fqbessel(float* f, float* q, int d);
 
-// calculate corner frequencies f[0..d/2-1] (d even) resp. f[0..(d-1)/2] (d odd)
-// and quality factors q[0..d/2-1] (d even) resp. f[0..(d-1)/2] (d odd) of a
-// d-th degree chebyshev type 1 lowpass filter with corner frequency = 1 and
-// passband ripple (in db) rdb realized as a series of 2nd-degree lowpass
-// filters, note: the last stage of odd degree filters is a 1st-order lowpass
-// which is assigned a quality factor of 0
+/**
+ * @brief Computes normalized (fc = 1 Hz) Chebyshev type 1 lowpass cascade stage frequencies and Q factors.
+ * @param[out] f   Corner frequencies `f[0..N-1]`, where `N = d/2` (even @p d) or `(d+1)/2` (odd @p d).
+ * @param[out] q   Quality factors `q[0..N-1]`.
+ * @param[in]  rdb Passband ripple in dB.
+ * @param[in]  d   Filter order.
+ * @note All stages are 2nd-order except the final stage of odd-order filters, which is 1st-order with `q = 0`.
+ */
 static void fqcheby(float* f, float* q, float rdb, int d);
 
-// convert n normalized lowpass frequencies to those of a lowpass with corner
-// frequency fc, if sample rate fs > 0: map frequencies for use with bilinear
-// z-transform (e.g. stoz)
+/**
+ * @brief Scales @p n normalized lowpass stage frequencies to corner frequency @p fc.
+ * @param[in,out] f  Stage corner frequencies `f[0..n-1]`.
+ * @param[in]     fc Target corner frequency in Hz.
+ * @param[in]     n  Number of stages.
+ * @param[in]     fs Optional sample rate in Hz (`> 0` pre-warps frequencies for stoz(); default: `0`).
+ */
 static void fqlowpass(float* f, float fc, int n, float fs=0);
 
-// convert n normalized lowpass frequencies to those of a highpass with corner
-// frequency fc, if sample rate fs > 0: map frequencies for use with bilinear
-// z-transform (e.g. stoz)
+/**
+ * @brief Converts @p n normalized lowpass stage frequencies to a highpass with corner frequency @p fc.
+ * @param[in,out] f  Stage corner frequencies `f[0..n-1]`.
+ * @param[in]     fc Target corner frequency in Hz.
+ * @param[in]     n  Number of stages.
+ * @param[in]     fs Optional sample rate in Hz (`> 0` pre-warps frequencies for stoz(); default: `0`).
+ */
 static void fqhighpass(float* f, float fc, int n, float fs=0);
 
-// convert series of n normalized lowpass filters to series of 2n 2nd-order
-// bandpass filters, if sample rate fs > 0: map frequencies for use with
-// bilinear z-transform (e.g. stoz)
-// input:	normalized lowpass frequencies f[0..n-1]
-//			associated quality factors q[0..n-1], if q<0.5 a single 
-//				2nd-order filter is created
-//			bandpass center frequency fc and absolute bandwidth bw
-// output:	bandpass center frequencies f[0..2*n-1], 0 indicates no filter
-//			associated quality factors q[0..2*n-1] and gain factors g[0..2*n-1] 
+/**
+ * @brief Converts @p n normalized lowpass stages into up to `2 * n` 2nd-order bandpass stages.
+ * @param[in,out] f  Input normalized lowpass frequencies `f[0..n-1]`; overwritten with bandpass center
+ *                   frequencies `f[0..2*n-1]` (`0` indicates no filter at that slot).
+ * @param[in,out] q  Input quality factors `q[0..n-1]` (`q < 0.5` yields a single 2nd-order stage);
+ *                   overwritten with bandpass Q factors `q[0..2*n-1]`.
+ * @param[out]    g  Associated bandpass gain factors `g[0..2*n-1]`.
+ * @param[in]     fc Bandpass center frequency in Hz.
+ * @param[in]     bw Absolute bandwidth in Hz.
+ * @param[in]     n  Number of input lowpass stages.
+ * @param[in]     fs Optional sample rate in Hz (`> 0` pre-warps frequencies for stoz(); default: `0`).
+ * @note Check `f[i] != 0` to determine whether slot `i` contains an active bandpass stage.
+ */
 static void fqbandpass(float* f, float* q, float* g, float fc, float bw,
 						int n, float fs=0);
-														
+
+/** @} */
+
 //----------------------------- internal only ------------------------------------
 private:
 static int findroot(float* k, float* r, int d);
