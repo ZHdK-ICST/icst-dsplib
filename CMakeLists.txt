@@ -50,6 +50,7 @@ target_compile_options(icst_dsp
 )
 
 include(CTest)
+option(ICSTDSP_BUILD_TESTS "Build core unit tests" ${BUILD_TESTING})
 
 if(ICSTDSP_BUILD_EXAMPLES)
     add_executable(icst_dsp_basic_example
@@ -64,4 +65,17 @@ if(ICSTDSP_BUILD_EXAMPLES)
     if(BUILD_TESTING)
         add_test(NAME basic_example COMMAND icst_dsp_basic_example)
     endif()
+endif()
+
+if(BUILD_TESTING AND ICSTDSP_BUILD_TESTS)
+    add_executable(icst_dsp_core_tests
+        tests/test_core.cpp
+    )
+    target_link_libraries(icst_dsp_core_tests PRIVATE icst::dsp)
+    target_compile_features(icst_dsp_core_tests PRIVATE cxx_std_17)
+    target_compile_options(icst_dsp_core_tests
+        PRIVATE
+            $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wall;-Wextra>
+    )
+    add_test(NAME core_tests COMMAND icst_dsp_core_tests)
 endif()
