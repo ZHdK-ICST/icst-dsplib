@@ -1,11 +1,23 @@
-// AudioSynth.h
-//************************** audio synthesis library *****************************
-// multithreading capability (single-producer/single-consumer via std::atomic):
-//	Update() runs in parallel with any other method called from a separate thread
-//
-// This code is part of the ICST DSP Library version 1.2. It is released
-// under the 2-clause BSD license. Copyright (c) 2008-2010, Zurich
-// University of the Arts, Beat Frei. All rights reserved.
+/**
+ * @file AudioSynth.h
+ * @brief Real-time audio synthesis building blocks: oscillators, filters, delays, envelopes, and modulators.
+ *
+ * Module-wide conventions:
+ * - Sample rate (`smprate`) must be `> 0`.
+ * - Nominal audio and control data range is `-1.0f .. 1.0f`.
+ * - All methods clip out-of-range control inputs to their individual valid ranges.
+ * - `Update()` methods linearly glide control parameters from the previous to the target
+ *   value across the audio block; other setter methods create smooth transitions where musically appropriate.
+ * - Single-producer/single-consumer (SPSC) thread safety: `Update()` can run concurrently with
+ *   control/setter methods called from another thread. `WaveOsc`, `Envelope`, `FMOsc`, `VAOsc`,
+ *   and `RawSawOsc` use C++11 `std::atomic` synchronization (safe on ARM64 and other weak
+ *   memory-ordering architectures) and are non-copyable. Arbitrary multi-writer access requires
+ *   external synchronization.
+ *
+ * This code is part of the ICST DSP Library version 1.2. It is released
+ * under the 2-clause BSD license. Copyright (c) 2008-2010, Zurich
+ * University of the Arts, Beat Frei. All rights reserved.
+ */
 
 #ifndef _ICST_DSPLIB_AUDIOSYNTH_INCLUDED
 #define _ICST_DSPLIB_AUDIOSYNTH_INCLUDED
@@ -14,32 +26,65 @@
 
 namespace icstdsp {		// begin library specific namespace
 
-// wavetable oscillator
-// control characteristics: pitch + pitchmod exponential, wave linear 
-// phase modulation input: int(-2^31..2^31-1) <-> phase(-pi..pi)
-// spectrum d = [Acos1,Asin1,...,Acos(tablesize/2),Asin(tablesize/2)] with
-//				A(cos,sin)x = amplitude of (cosine,sine) part of x-th harmonic
+/**
+ * @brief Anti-aliased wavetable oscillator with crossfading between tables and pitch-dependent table switching.
+ *
+ * Control characteristics: `pitch` and `pitchmod` exponential, `wave` linear.
+ * Phase modulation input maps `int(-2^31 .. 2^31-1)` to `phase(-pi .. pi)`.
+ *
+ * @note Uses C++11 `std::atomic` for SPSC thread safety between SetPhase() and Update()
+ *       (safe on ARM64 / weak memory models). Non-copyable.
+ */
 class WaveOsc
 {
 public:
-	WaveOsc(		int tablesize,		// size of a single wave (2^n,n>1)
-					int tables,			// waves per wavetable (1..65536) 
-					float maxpitch,		// maximum oscillator frequency
-					float minpitch,		// minimum oscillator frequency
-					float smprate	);	// sample rate (>0)
-	~WaveOsc();	
-	void LoadTable(						// load wavetable with spectrum d
-					float* d,			// and normalize to RMS = 0.5		
-					int idx			);	// wave index (0..tables-1)			
-	void SetPhase(	float phase		);	// set phase synchronously (0..1) 
-	void Update(						// audio and control update
-					float* d,			// audio out
-					int samples,		// number of samples
-					float invsmp,		// 1/samples
-					float pitch,		// static pitch control (0..1)
-					float pitchmod,		// pitch modulation control (-1..1)
-					float wave,			// wave selection control (0..1)
-					int* pmod		);	// audio rate PM input
+	/**
+	 * @brief Creates a wavetable oscillator.
+	 * @param[in] tablesize Size of a single wave (power of 2 greater than 2).
+	 * @param[in] tables    Number of waves per wavetable (`1..65536`).
+	 * @param[in] maxpitch  Maximum oscillator frequency in Hz.
+	 * @param[in] minpitch  Minimum oscillator frequency in Hz.
+	 * @param[in] smprate   Sample rate in Hz (`> 0`).
+	 */
+	WaveOsc(		int tablesize,
+					int tables,
+					float maxpitch,
+					float minpitch,
+					float smprate	);
+	/** @brief Destroys the oscillator and frees internal wavetable memory. */
+	~WaveOsc();
+	/**
+	 * @brief Loads a wavetable slot from its harmonic spectrum and normalizes it internally to RMS = `0.5`.
+	 * @param[in] d   Complex half spectrum `d[0..tablesize-1] = {A1, B1, ..., A_{tablesize/2}, B_{tablesize/2}}`,
+	 *                where `Ax` and `Bx` are the cosine and sine amplitudes of the x-th harmonic.
+	 * @param[in] idx Wave slot index (`0..tables-1`).
+	 */
+	void LoadTable(
+					float* d,
+					int idx			);
+	/**
+	 * @brief Sets the oscillator phase synchronously on the next Update() call.
+	 * @param[in] phase Wave pointer position in `0` (start) .. `1.0f` (end).
+	 */
+	void SetPhase(	float phase		);
+	/**
+	 * @brief Audio and control update.
+	 * @param[out] d        Audio output buffer `d[0..samples-1]`.
+	 * @param[in]  samples  Number of samples to generate.
+	 * @param[in]  invsmp   Reciprocal block length `1.0f / (float)samples`.
+	 * @param[in]  pitch    Static pitch control in `0` (`minpitch`) .. `1.0f` (`maxpitch`).
+	 * @param[in]  pitchmod Exponential pitch modulation control in `-1.0f .. 1.0f`.
+	 * @param[in]  wave     Linear wave selection control in `0` (`wave[0]`) .. `1.0f` (`wave[tables-1]`).
+	 * @param[in]  pmod     Audio-rate phase modulation input `pmod[0..samples-1]` in `-2^31 (-pi) .. 2^31-1 (pi)`.
+	 */
+	void Update(
+					float* d,
+					int samples,
+					float invsmp,
+					float pitch,
+					float pitchmod,
+					float wave,
+					int* pmod		);
 private:
 	float* table;						// wavetable data
 	int ssize;							// total wavetable size
@@ -70,53 +115,101 @@ private:
 	WaveOsc(const WaveOsc& src);				// and assignments
 };
 
-// ring modulator
-// includes prefilters (zero @ fs/2), correction postfilter, dc trap (fc=5hz)
+/**
+ * @brief Band-limited ring modulator with prefilters (zero at `fs/2`), correction postfilter, and 5 Hz DC trap.
+ */
 class RingMod
 {
 public:
-	RingMod(float smprate);				// sample rate
-	void Update(float* in1,				// audio in 1
-				float* in2,				// audio in 2
-				float* out,				// audio out
-				int samples);			// number of samples					
+	/**
+	 * @brief Creates a ring modulator.
+	 * @param[in] smprate Sample rate in Hz (`> 0`).
+	 */
+	RingMod(float smprate);
+	/**
+	 * @brief Ring-modulates @p in1 and @p in2 into @p out.
+	 * @param[in]  in1     Audio input 1 `in1[0..samples-1]`.
+	 * @param[in]  in2     Audio input 2 `in2[0..samples-1]`.
+	 * @param[out] out     Audio output `out[0..samples-1]`.
+	 * @param[in]  samples Number of samples to process.
+	 * @note Anti-denormal scheme adds output noise spectrally concentrated at `0` and `fs/2` (amplitude ~`1e-15`).
+	 */
+	void Update(float* in1,
+				float* in2,
+				float* out,
+				int samples);
 private:
 	float in1d,in2d,od,dc,a;
 	int adidx;
 	float adtab[16];
 };
 
-// noise generator
-// uniformly distributed white noise, range: -1..1, RMS amplitude: 0.577 
-// pink noise, accuracy: +/- 0.3db (0.00045..0.45fs), RMS amplitude: 0.577
+/**
+ * @brief White and pink audio noise generator.
+ *
+ * - White noise: uniformly distributed in `-1..1`, RMS amplitude `0.577`.
+ * - Pink noise: accuracy `+/- 0.3 dB` over `0.00045..0.45 * fs`, RMS amplitude `0.577`.
+ */
 class Noise
 {
 public:
+	/** @brief Creates a noise generator. */
 	Noise();
-	void SetType(int type);				// set noise type: 0=white, 1=pink
-	void Update(float* out,				// audio out
-				int samples);			// number of samples
+	/**
+	 * @brief Selects the noise color.
+	 * @param[in] type Noise type: `0` white, `1` pink.
+	 */
+	void SetType(int type);
+	/**
+	 * @brief Generates noise samples.
+	 * @param[out] out     Audio output buffer `out[0..samples-1]`.
+	 * @param[in]  samples Number of samples to generate.
+	 */
+	void Update(float* out,
+				int samples);
 private:
 	int ntype;
 	float s1,s2,s3;
 };
 
-// static delay line
-// implements clickless delay time change by this sequence:
-//	1. crossfade delayed to original signal * zlevel within 20 ms
-//	2. wait new delay time
-//	3. crossfade back to delayed signal within 20 ms
+/**
+ * @brief Static integer delay line with clickless delay-time switching.
+ *
+ * Implements clickless delay-time changes via:
+ * 1. Crossfade delayed signal to `in * zlevel` over 20 ms.
+ * 2. Wait for the new delay time.
+ * 3. Crossfade back to the delayed signal over 20 ms.
+ *
+ * @note Delay is non-copyable.
+ */
 class Delay
 {
 public:
-	Delay(	int maxlen,					// maximum delay time in samples
-			float smprate,				// sample rate in Hz
-			float zlevel=1.0f	);		// thru gain during delay change 
+	/**
+	 * @brief Creates a static delay line.
+	 * @param[in] maxlen  Maximum delay time in samples.
+	 * @param[in] smprate Sample rate in Hz (`> 0`).
+	 * @param[in] zlevel  Audio thru gain during delay-time transitions (default: `1.0f`).
+	 */
+	Delay(	int maxlen,
+			float smprate,
+			float zlevel=1.0f	);
+	/** @brief Destroys the delay line and frees its ring buffer. */
 	~Delay();
-	void SetType(int dlen);				// set delay time in samples
-	void Update(float* in,				// audio in
-				float* out,				// audio out
-				int samples);			// number of samples	
+	/**
+	 * @brief Sets the target delay time in samples.
+	 * @param[in] dlen Delay time in samples.
+	 */
+	void SetType(int dlen);
+	/**
+	 * @brief Processes a block through the delay line.
+	 * @param[in]  in      Audio input `in[0..samples-1]`.
+	 * @param[out] out     Audio output `out[0..samples-1]`.
+	 * @param[in]  samples Number of samples to process.
+	 */
+	void Update(float* in,
+				float* out,
+				int samples);
 private:
 	float* d;
 	float a,invxflen,zlev;
@@ -125,18 +218,35 @@ private:
 	Delay(const Delay& src);				
 };
 
-// time varying delay line
-// uses 1st order allpass interpolation
+/**
+ * @brief Time-varying fractional delay line using 1st-order allpass interpolation.
+ *
+ * @note VarDelay is non-copyable.
+ */
 class VarDelay
 {
 public:
-	VarDelay(float maxlen);				// set maximum delay time in samples
+	/**
+	 * @brief Creates a time-varying delay line.
+	 * @param[in] maxlen Maximum delay time in samples.
+	 */
+	VarDelay(float maxlen);
+	/** @brief Destroys the delay line and frees its internal buffer. */
 	~VarDelay();
-	void Update(float* in,				// audio in
-				float* out,				// audio out
-				int samples,			// number of samples
-				float invsmp,			// 1/samples
-				float length);			// delay time in samples				
+	/**
+	 * @brief Processes a block with smoothly gliding fractional delay time.
+	 * @param[in]  in      Audio input `in[0..samples-1]`.
+	 * @param[out] out     Audio output `out[0..samples-1]`.
+	 * @param[in]  samples Number of samples to process.
+	 * @param[in]  invsmp  Reciprocal block length `1.0f / (float)samples`.
+	 * @param[in]  length  Target delay time in samples.
+	 * @note Anti-denormal scheme adds output noise spectrally concentrated at `0` and `fs/2` (amplitude ~`1e-15`).
+	 */
+	void Update(float* in,
+				float* out,
+				int samples,
+				float invsmp,
+				float length);
 private:
 	float* d;							
 	float outd,dscl,dscl2,llim;
@@ -146,39 +256,64 @@ private:
 	VarDelay(const VarDelay& src);
 };
 
-// sample playback oscillator
-//	1. call PreComp once to prepare a sample for playback
-//	2. call Update deliberately to play it with different parameters
-// loops:
-//	loop end position at least 8 samples away from sample end (recommended)
-//		=>	fractional and integer length allowed, unlooped playback ok
-//	loop end closer than 8 samples to sample end (in case of given loop data)
-//		=>	integer length allowed, specify loop length in PreComp, reloading
-//			through PreComp required for unlooped playback
-//	no loop support for reverse playback
-// transpose < 0: reverse playback, abs(transpose) = transpose factor
-// Update return values: 
-//	0 normal, 1 sample end reached, -1 sample start reached in reverse direction
-//  for -1 and 1:	output is zeroed with negligible CPU load in subsequent 
-//					calls of Update until smpstart >= 0 is specified or the
-//					playback direction has changed
+/**
+ * @brief High-quality sample playback oscillator with precompensation, looping, and reverse playback.
+ *
+ * Usage:
+ * 1. Call PreComp() once to prepare a sample buffer (requires 16 extra guard floats at the end).
+ * 2. Call Update() repeatedly with desired transposition, loop, and start/end parameters.
+ *
+ * Loop modes:
+ * - **Loop end >= 8 samples before sample end (recommended):** fractional and integer loop lengths
+ *   are supported, and switching to unlooped playback works without re-running PreComp().
+ * - **Loop end < 8 samples from sample end:** integer loop lengths only; specify `looplen` in PreComp(),
+ *   and reload via PreComp() before switching back to unlooped playback.
+ * - Reverse playback (`transpose < 0`, speed `|transpose|`) does not support looping.
+ */
 class SampleOsc
 {
 public:
+	/**
+	 * @brief Creates a sample playback oscillator.
+	 * @note Constructing the first instance takes extra time to initialize a shared interpolation table.
+	 */
 	SampleOsc();
+	/** @brief Destroys the oscillator (releases the shared table when the last instance is destroyed). */
 	~SampleOsc();
-	void PreComp(	float* d,			// original sample d[length] ->
-					int length,			// precompensated sample d[length+16]
-					int looplen=0,		// specify if loop end > length-8 
-					float srate=0	);	// specify if known: original sample rate
-	int Update(		float* out,			// audio output
-					float* d,			// precompensated sample
-					int samples,		// number of samples to process
-					float invsmp,		// 1/samples
-					float transpose,	// transpose factor
-					int endpos,			// end position, loop end (0..length)
-					int startpos=-1,	// start position (<0: continue)
-					float looplen=0	);	// loop length in samples, 0:no loop	
+	/**
+	 * @brief Precompensates a sample buffer in place before playback.
+	 * @param[in,out] d       Sample buffer allocated for at least `length + 16` floats;
+	 *                        `d[0..length-1]` holds the original sample and `d[0..length+15]` receives the precompensated data.
+	 * @param[in]     length  Original sample length in samples.
+	 * @param[in]     looplen Loop length in samples (specify if `loop end > length - 8`; default: `0`).
+	 * @param[in]     srate   Original sample rate in Hz if known (default: `0`).
+	 */
+	void PreComp(	float* d,
+					int length,
+					int looplen=0,
+					float srate=0	);
+	/**
+	 * @brief Renders transposed audio from a precompensated sample buffer.
+	 * @param[out] out       Audio output `out[0..samples-1]`.
+	 * @param[in]  d         Precompensated sample buffer `d[0..length+15]`.
+	 * @param[in]  samples   Number of samples to generate.
+	 * @param[in]  invsmp    Reciprocal block length `1.0f / (float)samples`.
+	 * @param[in]  transpose Playback speed multiplier (`< 0` for reverse playback).
+	 * @param[in]  endpos    End position (also loop end) in `0..length`.
+	 * @param[in]  startpos  `>= 0` jumps to that start position; `< 0` continues from current position (default: `-1`).
+	 * @param[in]  looplen   Loop length in samples (`0` disables looping; default: `0`).
+	 * @return Playback state: `0` normal, `1` sample end reached, `-1` sample start reached in reverse.
+	 * @note When returning `-1` or `1`, subsequent Update() calls zero @p out with negligible CPU load
+	 *       until `startpos >= 0` is given or the playback direction changes.
+	 */
+	int Update(		float* out,
+					float* d,
+					int samples,
+					float invsmp,
+					float transpose,
+					int endpos,
+					int startpos=-1,
+					float looplen=0	);
 private:
 	static int instances;				// number of object instances
 	static float* c;					// interpolation coefficients
@@ -189,52 +324,99 @@ private:
 	icstdsp_int64 didx;					// sample index increment
 };
 
-// envelope generator
-// control input characteristics: time exponential, level linear
-// special segment indices:
-//	0 = attack segment, triggered by Event(0) 	
-//	release segment, set by SetParam(ENVELOPE_RELSEG,..), triggered by Event(1)
-//	maxsegs = idle segment, triggered by Event(2) 	
-//
-// global parameter IDs
-const int ENVELOPE_LMOD	= 3;			// level modulation intensity (0..1)
-const int ENVELOPE_RELSEG = 6;			// index of release segment (0..maxsegs)
-// segment specific parameter IDs
-const int ENVELOPE_TIME	= 0;			// time constant (0..1)
-const int ENVELOPE_TMOD	= 1;			// time modulation intensity (-1..1)
-const int ENVELOPE_LEVEL = 2;			// end level (-1..1)
-const int ENVELOPE_STYPE = 4;			// type (any segment type ID)
-const int ENVELOPE_NEXTS = 5;			// index of next segment (0..maxsegs)
-// segment type IDs
-const float ENVELOPE_ST_CONCAVE = 0;	// finite line segment with rounded start	
-const float ENVELOPE_ST_CONVEX = 1.0f;	// finite line segment with rounded end
-const float ENVELOPE_ST_CLASSICATTACK = 2.0f;	// attack shape of classic ADSR
-												// generator 
-const float ENVELOPE_ST_LINEAR = 3.0f;			// finite line segment
-const float ENVELOPE_ST_SIGMOID = 4.0f;			// finite s-shaped segment
-const float ENVELOPE_ST_INFINITEEXP = 5.0f;		// infinite exponential asymptote
-// preset envelopes 
-const int ENVELOPE_P_ADSR = 0;			// classic ADSR, segment indices:
-										// 0 attack, 1 decay+sustain, 2 release
-const int ENVELOPE_P_ABDSR = 1;			// ADSR with linear breakpoint segment 
-										// between attack and decay, segment
-										// indices: 0 attack, 1 breakpoint,
-class Envelope							// 2 decay+sustain, 3 release
+/** @name Envelope global parameter IDs
+ *  @{
+ */
+const int ENVELOPE_LMOD	= 3;			///< Level modulation intensity (`0..1.0f`, linear).
+const int ENVELOPE_RELSEG = 6;			///< Release segment index (`0..maxsegs`).
+/** @} */
+
+/** @name Envelope segment-specific parameter IDs
+ *  @{
+ */
+const int ENVELOPE_TIME	= 0;			///< Segment time constant (`0..1.0f`, exponential).
+const int ENVELOPE_TMOD	= 1;			///< Time modulation intensity (`-1.0f..1.0f`, exponential).
+const int ENVELOPE_LEVEL = 2;			///< Segment end level (`-1.0f..1.0f`, linear).
+const int ENVELOPE_STYPE = 4;			///< Segment shape type (any `ENVELOPE_ST_*` constant).
+const int ENVELOPE_NEXTS = 5;			///< Next segment index (`0..maxsegs`).
+/** @} */
+
+/** @name Envelope segment shape type IDs
+ *  @{
+ */
+const float ENVELOPE_ST_CONCAVE = 0;			///< Finite line segment with rounded start.
+const float ENVELOPE_ST_CONVEX = 1.0f;			///< Finite line segment with rounded end.
+const float ENVELOPE_ST_CLASSICATTACK = 2.0f;	///< Attack shape of classic ADSR generator.
+const float ENVELOPE_ST_LINEAR = 3.0f;			///< Finite linear segment.
+const float ENVELOPE_ST_SIGMOID = 4.0f;			///< Finite S-shaped segment.
+const float ENVELOPE_ST_INFINITEEXP = 5.0f;		///< Infinite exponential asymptote.
+/** @} */
+
+/** @name Envelope preset IDs
+ *  @{
+ */
+const int ENVELOPE_P_ADSR = 0;			///< Classic ADSR (segments: `0` attack, `1` decay+sustain, `2` release).
+const int ENVELOPE_P_ABDSR = 1;			///< ADSR with linear breakpoint (`0` attack, `1` breakpoint, `2` decay+sustain, `3` release).
+/** @} */
+
+/**
+ * @brief Multi-segment envelope generator with exponential time and linear level controls.
+ *
+ * Special segment indices:
+ * - `0`: attack segment, triggered by `Event(0)`.
+ * - Release segment (configured via `SetParam(ENVELOPE_RELSEG, ...)`), triggered by `Event(1)`.
+ * - `maxsegs`: idle segment, triggered by `Event(2)`.
+ *
+ * @note Uses C++11 `std::atomic` for SPSC thread safety between Event() and Update()
+ *       (safe on ARM64 / weak memory models). Non-copyable.
+ */
+class Envelope
 {
 public:
-	Envelope(		float tmax,			// minimum and maximum segment
-					float tmin=1.0f,	// time constant in samples
-					int maxsegs=16	);	// maximum number of segments
+	/**
+	 * @brief Creates a multi-segment envelope generator.
+	 * @param[in] tmax    Maximum segment time constant in samples.
+	 * @param[in] tmin    Minimum segment time constant in samples (default: `1.0f`).
+	 * @param[in] maxsegs Maximum number of segments (default: `16`).
+	 */
+	Envelope(		float tmax,
+					float tmin=1.0f,
+					int maxsegs=16	);
+	/** @brief Destroys the envelope generator and frees segment arrays. */
 	~Envelope();
-	void SetParam(	int pid,			// parameter ID
-					float value,		// parameter value
-					int segment=0	);	// envelope segment (if required)
-	void Preset(	int pno			);	// set preset envelope
-	void Event(		int id			);	// create event: 0 keydown,1 keyup,2 idle
-	void Update(	float* out,			// control output
-					int values,			// number of values to generate 
-					float tmod=0,		// time modulation input (-1..1)
-					float lmod=0	);	// level modulation input (0..1)
+	/**
+	 * @brief Sets a global or segment-specific envelope parameter.
+	 * @param[in] pid     Parameter ID (`ENVELOPE_LMOD`, `ENVELOPE_RELSEG`, `ENVELOPE_TIME`,
+	 *                    `ENVELOPE_TMOD`, `ENVELOPE_LEVEL`, `ENVELOPE_STYPE`, or `ENVELOPE_NEXTS`).
+	 * @param[in] value   Parameter value (see the corresponding `ENVELOPE_*` constant for range/curve).
+	 * @param[in] segment Target segment index (ignored for global parameters; default: `0`).
+	 */
+	void SetParam(	int pid,
+					float value,
+					int segment=0	);
+	/**
+	 * @brief Configures a standard preset envelope topology.
+	 * @param[in] pno Preset ID (`ENVELOPE_P_ADSR` or `ENVELOPE_P_ABDSR`).
+	 */
+	void Preset(	int pno			);
+	/**
+	 * @brief Triggers an envelope state transition.
+	 * @param[in] id Event ID: `0` keydown (switch to segment 0), `1` keyup (switch to release segment),
+	 *               `2` idle (switch to idle segment `maxsegs`).
+	 */
+	void Event(		int id			);
+	/**
+	 * @brief Generates envelope control samples.
+	 * @param[out] out    Control output buffer `out[0..values-1]`.
+	 * @param[in]  values Number of control values to generate.
+	 * @param[in]  tmod   Exponential time modulation input in `-1.0f..1.0f` (default: `0`).
+	 * @param[in]  lmod   Linear level modulation input in `0..1.0f` (default: `0`).
+	 * @note Anti-denormal scheme truncates output values with `|value| < 5e-11` to zero.
+	 */
+	void Update(	float* out,
+					int values,
+					float tmod=0,
+					float lmod=0	);
 private:
 	float tscl1,tscl2;					// time scale factors
 	int relseg;							// release segment index
@@ -260,47 +442,94 @@ private:
 	Envelope(const Envelope& src);	
 };
 
-// controlled amplifier
+/**
+ * @brief Smoothly controlled amplifier with selectable control law (linear, square, quartic).
+ */
 class Amp
 {
 public:
+	/** @brief Creates a controlled amplifier. */
 	Amp();
-	void SetType(	int curve		);	// set control characteristic:
-										// 0=linear, 1=square, 2=quartic
-	void Update(	float* data,		// audio data
-					int samples,		// number of samples to process
-					float invsmp,		// 1/samples
-					float amp		);	// amplitude		
+	/**
+	 * @brief Sets the amplitude control characteristic.
+	 * @param[in] curve Control law: `0` linear, `1` square, `2` quartic.
+	 */
+	void SetType(	int curve		);
+	/**
+	 * @brief Scales audio data in place with smooth gain interpolation.
+	 * @param[in,out] data    Audio buffer `data[0..samples-1]`.
+	 * @param[in]     samples Number of samples to process.
+	 * @param[in]     invsmp  Reciprocal block length `1.0f / (float)samples`.
+	 * @param[in]     amp     Amplitude control in `0..1.0f`.
+	 * @note Anti-denormal scheme adds output noise spectrally concentrated at `0` and `fs/2` (amplitude ~`1e-15`).
+	 */
+	void Update(	float* data,
+					int samples,
+					float invsmp,
+					float amp		);
 private:
 	int ccurve,ncurve,adidx;						
 	float a;
 	float adtab[16];
 };
 
-// second order multimode filter				 
-// control characteristics: frequency exponential, resonance reciprocal
-// modes:	lowpass (12dB/oct), bandpass (6dB/oct), highpass (12dB/oct),
-//			peaking, notch
-// gain @ res=0,freq=1,mode=0, linear version: 0dB
-// approximate low-level gain @ res=0,freq=1,mode=0, nonlinear version: -6dB
+/**
+ * @brief Second-order Chamberlin multimode filter (linear and virtual-analog nonlinear variants).
+ *
+ * Control characteristics: `freq` exponential, `res` reciprocal.
+ * Modes: lowpass (12 dB/oct), bandpass (6 dB/oct), highpass (12 dB/oct), peaking, notch, bypass.
+ * - Linear Update(): transparent with `0 dB` gain at `res = 0, freq = 1, type = 0`.
+ * - Nonlinear UpdateCmp(): amplitude compression and resonance up to self-oscillation,
+ *   approximate low-level gain `-6 dB` at `res = 0, freq = 1, type = 0`.
+ */
 class ChambFilter
 {
 public:
-	ChambFilter(	float smprate,		// sample rate
-					float fmin=5.0f	);	// minimum center frequency (Hz)
+	/**
+	 * @brief Creates a second-order multimode filter.
+	 * @param[in] smprate Sample rate in Hz (`> 0`).
+	 * @param[in] fmin    Minimum cutoff/center frequency in Hz (default: `5.0f`).
+	 * @note Constructing the first instance takes extra time to initialize a shared anti-denormal table.
+	 */
+	ChambFilter(	float smprate,
+					float fmin=5.0f	);
+	/** @brief Destroys the filter (releases the shared table when the last instance is destroyed). */
 	~ChambFilter();
-	void SetType(	int type		);	// set filter type: 0=LP, 1=BP, 2=HP,
-										// 3=peaking, 4=notch, other=bypass
-	void Update(	float* data,		// audio data
-					int samples,		// number of samples
-					float invsmp,		// 1/samples
-					float freq,			// cutoff/center frequency
-					float res		);	// resonance
-	void UpdateCmp(	float* data,		// 
-					int samples,		// nonlinear version with amplitude
-					float invsmp,		//compression, resonance up to self
-					float freq,			//oscillation
-					float res		);	//
+	/**
+	 * @brief Sets the filter mode.
+	 * @param[in] type Mode: `0` lowpass, `1` bandpass, `2` highpass, `3` peaking, `4` notch, other bypass.
+	 */
+	void SetType(	int type		);
+	/**
+	 * @brief Linear filter audio and control update.
+	 * @param[in,out] data    Audio buffer `data[0..samples-1]`.
+	 * @param[in]     samples Number of samples to process.
+	 * @param[in]     invsmp  Reciprocal block length `1.0f / (float)samples`.
+	 * @param[in]     freq    Exponential cutoff/center frequency control in `0` (`fmin`) .. `1.0f` (`0.42 * smprate`).
+	 * @param[in]     res     Reciprocal resonance control in `0` (minimum) .. `1.0f` (maximum).
+	 * @note Anti-denormal scheme adds ~`3e-15` pink noise referenced to the input.
+	 */
+	void Update(	float* data,
+					int samples,
+					float invsmp,
+					float freq,
+					float res		);
+	/**
+	 * @brief Virtual-analog nonlinear filter update with amplitude compression and self-oscillation.
+	 * @param[in,out] data    Audio buffer `data[0..samples-1]`.
+	 * @param[in]     samples Number of samples to process.
+	 * @param[in]     invsmp  Reciprocal block length `1.0f / (float)samples`.
+	 * @param[in]     freq    Exponential cutoff/center frequency control in `0` (`fmin`) .. `1.0f` (`0.42 * smprate`).
+	 * @param[in]     res     Reciprocal resonance control in `0` (minimum) .. `1.0f` (self-oscillation).
+	 * @note Cascade linear Update() stages (total Q limited to ~5) followed by UpdateCmp() as the final
+	 *       stage to build higher-order virtual-analog filters with minimal aliasing.
+	 *       Anti-denormal scheme adds ~`3e-15` pink noise referenced to the input.
+	 */
+	void UpdateCmp(	float* data,
+					int samples,
+					float invsmp,
+					float freq,
+					float res		);
 private:
 	static int instances;				// number of object instances
 	static float* tab;					// anti-denormal pink noise table
@@ -309,23 +538,41 @@ private:
 	int ftype;
 };
 
-// virtual analog moog lowpass filter
-// key features: low-alias wideband nonlinearity, amplitude compression,
-//				 resonance up to self-oscillation with precise tuning,
-//				 improved gain evolution with increasing resonance
-// control characteristics: frequency exponential, resonance reciprocal
-// approximate low-level gain @ res=0,freq=1: -6dB
+/**
+ * @brief Virtual-analog Moog 4-pole ladder lowpass filter.
+ *
+ * Key features: low-alias wideband nonlinearity, amplitude compression, resonance up to
+ * self-oscillation with precise tuning, and improved passband gain evolution with increasing resonance.
+ * Control characteristics: `freq` exponential, `res` reciprocal.
+ * Approximate low-level gain at `res = 0, freq = 1`: `-6 dB` (nearly transparent).
+ */
 class MoogFilter
 {
 public:
-	MoogFilter(		float smprate,		// sample rate
-					float fmin=5.0f	);	// minimum center frequency (Hz)
+	/**
+	 * @brief Creates a virtual-analog Moog lowpass filter.
+	 * @param[in] smprate Sample rate in Hz (`> 0`).
+	 * @param[in] fmin    Minimum cutoff frequency in Hz (default: `5.0f`).
+	 * @note Constructing the first instance takes extra time to initialize a shared anti-denormal table.
+	 */
+	MoogFilter(		float smprate,
+					float fmin=5.0f	);
+	/** @brief Destroys the filter (releases the shared table when the last instance is destroyed). */
 	~MoogFilter();
-	void Update(	float* data,		// audio data
-					int samples,		// number of samples
-					float invsmp,		// 1/samples
-					float freq,			// cutoff/center frequency (0..1)
-					float res		);	// resonance (0..1)
+	/**
+	 * @brief Audio and control update.
+	 * @param[in,out] data    Audio buffer `data[0..samples-1]` (nominal range `-1.0f..1.0f`).
+	 * @param[in]     samples Number of samples to process.
+	 * @param[in]     invsmp  Reciprocal block length `1.0f / (float)samples`.
+	 * @param[in]     freq    Exponential cutoff frequency control in `0` (`fmin`) .. `1.0f` (`0.42 * smprate`).
+	 * @param[in]     res     Reciprocal resonance control in `0` (minimum) .. `1.0f` (self-oscillation).
+	 * @note Anti-denormal scheme adds ~`3e-15` pink noise referenced to the input.
+	 */
+	void Update(	float* data,
+					int samples,
+					float invsmp,
+					float freq,
+					float res		);
 private:
 	static int instances;				// number of object instances
 	static float* tab;					// anti-denormal pink noise table
@@ -340,37 +587,77 @@ private:
 	float previn;						// previous scaled input value
 };
 
-// FM oscillator
-// control characteristics: pitch exponential, amplitude + feedback linear 
-// phase modulation input: int(-2^31..2^31-1) <-> phase(-pi..pi)
-// output: carrier -> float(-1..1), modulator -> wrap_to_int(-2^35..2^35-1)
-// feedback range: 0..1 -> none..maximum stable without noise
+/**
+ * @brief Phase-modulation / FM oscillator supporting both modulator (`int*`) and carrier (`float*`) outputs.
+ *
+ * Control characteristics: `pitch` exponential, `amp` and `fbk` linear.
+ * Phase modulation input maps `int(-2^31 .. 2^31-1)` to `phase(-pi .. pi)`.
+ *
+ * @note Uses C++11 `std::atomic` for SPSC thread safety between SetPhase() and UpdateMod()/UpdateCar()
+ *       (safe on ARM64 / weak memory models). Non-copyable.
+ */
 class FMOsc
 {
 public:
-	FMOsc(			float maxpitch,		// maximum oscillator frequency
-					float minpitch,		// minimum oscillator frequency
-					float smprate	);	// sample rate
-	~FMOsc();	
-	void SetPhase(	float phase		);	// set phase synchronously (0..1)
-	void UpdateMod(						// modulator audio and control update
-					int* out,			// audio out
-					int samples,		// number of samples
-					float invsmp,		// 1/samples
-					float pitch,		// pitch control
-					float amp,			// amplitude control
-					float fbk,			// PM feedback control
-					int* pmod,			// audio rate PM input
-					bool add=false);	// t: add output to out[]
-	void UpdateCar(						// carrier audio and control update
-					float* out,			// audio out
-					int samples,		// number of samples
-					float invsmp,		// 1/samples
-					float pitch,		// pitch control
-					float amp,			// amplitude control
-					float fbk,			// PM feedback control
-					int* pmod,			// audio rate PM input
-					bool add=false);	// t: add output to out[]
+	/**
+	 * @brief Creates an FM oscillator.
+	 * @param[in] maxpitch Maximum oscillator frequency in Hz.
+	 * @param[in] minpitch Minimum oscillator frequency in Hz.
+	 * @param[in] smprate  Sample rate in Hz (`> 0`).
+	 * @note Constructing the first instance takes extra time to initialize a shared cosine table.
+	 */
+	FMOsc(			float maxpitch,
+					float minpitch,
+					float smprate	);
+	/** @brief Destroys the oscillator (releases the shared table when the last instance is destroyed). */
+	~FMOsc();
+	/**
+	 * @brief Sets the oscillator phase synchronously on the next update call.
+	 * @param[in] phase Wave pointer position in `0` (start) .. `1.0f` (end).
+	 */
+	void SetPhase(	float phase		);
+	/**
+	 * @brief Modulator audio and control update producing wrapped integer phase-modulation output.
+	 * @param[in,out] out     Phase modulation output `out[0..samples-1]` (`wrap_to_int(-2^35 .. 2^35-1)`);
+	 *                        accumulated into existing contents when @p add is `true`.
+	 * @param[in]     samples Number of samples to generate.
+	 * @param[in]     invsmp  Reciprocal block length `1.0f / (float)samples`.
+	 * @param[in]     pitch   Exponential pitch control in `0` (`minpitch`) .. `1.0f` (`maxpitch`).
+	 * @param[in]     amp     Linear amplitude control in `0..1.0f`.
+	 * @param[in]     fbk     Linear PM feedback control in `0` (none) .. `1.0f` (maximum stable without noise).
+	 * @param[in]     pmod    Audio-rate phase modulation input `pmod[0..samples-1]` in `-2^31 (-pi) .. 2^31-1 (pi)`.
+	 * @param[in]     add     If `true`, add output to @p out; if `false`, overwrite @p out (default: `false`).
+	 */
+	void UpdateMod(
+					int* out,
+					int samples,
+					float invsmp,
+					float pitch,
+					float amp,
+					float fbk,
+					int* pmod,
+					bool add=false);
+	/**
+	 * @brief Carrier audio and control update producing floating-point audio output.
+	 * @param[in,out] out     Audio output `out[0..samples-1]` in `-1.0f..1.0f`;
+	 *                        accumulated into existing contents when @p add is `true`.
+	 * @param[in]     samples Number of samples to generate.
+	 * @param[in]     invsmp  Reciprocal block length `1.0f / (float)samples`.
+	 * @param[in]     pitch   Exponential pitch control in `0` (`minpitch`) .. `1.0f` (`maxpitch`).
+	 * @param[in]     amp     Linear amplitude control in `0..1.0f`.
+	 * @param[in]     fbk     Linear PM feedback control in `0` (none) .. `1.0f` (maximum stable without noise).
+	 * @param[in]     pmod    Audio-rate phase modulation input `pmod[0..samples-1]` in `-2^31 (-pi) .. 2^31-1 (pi)`.
+	 * @param[in]     add     If `true`, add output to @p out; if `false`, overwrite @p out (default: `false`).
+	 */
+	void UpdateCar(
+					float* out,
+					int samples,
+					float invsmp,
+					float pitch,
+					float amp,
+					float fbk,
+					int* pmod,
+					bool add=false);
 private:
 	static int instances;				// number of object instances
 	static short int* tab;				// half period cosine table
@@ -386,24 +673,55 @@ private:
 	float fampl;						// amplitude (carrier output)
 };
 
-// virtual analog oscillator
-// control characteristics: pitch exponential, pulse width linear 
-// phase modulation input: int(-2^31..2^31-1) <-> phase(-pi..pi)
+/**
+ * @brief Band-limited virtual-analog sawtooth and pulse oscillator.
+ *
+ * Control characteristics: `pitch` exponential, `pwidth` linear.
+ * Phase modulation input maps `int(-2^31 .. 2^31-1)` to `phase(-pi .. pi)`.
+ *
+ * @note Uses C++11 `std::atomic` for SPSC thread safety between SetPhase() and Update()
+ *       (safe on ARM64 / weak memory models). Non-copyable.
+ */
 class VAOsc
 {
 public:
-	VAOsc(			float maxpitch,		// maximum oscillator frequency
-					float minpitch,		// minimum oscillator frequency
-					float smprate	);	// sample rate
+	/**
+	 * @brief Creates a virtual-analog oscillator.
+	 * @param[in] maxpitch Maximum oscillator frequency in Hz.
+	 * @param[in] minpitch Minimum oscillator frequency in Hz.
+	 * @param[in] smprate  Sample rate in Hz (`> 0`).
+	 * @note Constructing the first instance takes extra time to initialize a shared transition table.
+	 */
+	VAOsc(			float maxpitch,
+					float minpitch,
+					float smprate	);
+	/** @brief Destroys the oscillator (releases the shared table when the last instance is destroyed). */
 	~VAOsc();
-	void SetShape(	int shape		);	// set wave shape (0:saw, 1:pulse)
-	void SetPhase(	float phase		);	// set phase synchronously (0..1)
-	void Update(	float* out,			// audio out
-					int samples,		// number of samples
-					float invsmp,		// 1/samples
-					float pitch,		// pitch control
-					float pwidth,		// pulse width (0..1, pulse shape only)
-					int* pmod		);	// audio rate PM input
+	/**
+	 * @brief Selects the waveform shape.
+	 * @param[in] shape Waveform: `0` sawtooth, `1` pulse.
+	 */
+	void SetShape(	int shape		);
+	/**
+	 * @brief Sets the oscillator phase synchronously on the next Update() call.
+	 * @param[in] phase Wave pointer position in `0` (start) .. `1.0f` (end).
+	 */
+	void SetPhase(	float phase		);
+	/**
+	 * @brief Audio and control update.
+	 * @param[out] out     Audio output `out[0..samples-1]`.
+	 * @param[in]  samples Number of samples to generate.
+	 * @param[in]  invsmp  Reciprocal block length `1.0f / (float)samples`.
+	 * @param[in]  pitch   Exponential pitch control in `0` (`minpitch`) .. `1.0f` (`maxpitch`).
+	 * @param[in]  pwidth  Linear pulse width control in `0` (0%) .. `1.0f` (100%) (pulse shape only).
+	 * @param[in]  pmod    Audio-rate phase modulation input `pmod[0..samples-1]` in `-2^31 (-pi) .. 2^31-1 (pi)`.
+	 */
+	void Update(	float* out,
+					int samples,
+					float invsmp,
+					float pitch,
+					float pwidth,
+					int* pmod		);
 private:
 	static int instances;				// number of object instances
 	static float* tab;					// zero crossing half segment
@@ -419,24 +737,46 @@ private:
 	int shp;							// wave shape
 };
 
-// raw sawtooth oscillator
-// produces a naive sawtooth wave without any anti-aliasing measures
-// intended as a building block for more complex oscillators and LFOs
-// control characteristics: pitch exponential
-// phase modulation input: int(-2^31..2^31-1) <-> phase(-pi..pi)
-// LFO mode (maxpitch < 0.0038*smprate): minpitch down to 1e-7*smprate
+/**
+ * @brief Naive (non-band-limited) sawtooth oscillator intended as a building block for LFOs and complex oscillators.
+ *
+ * Control characteristic: `pitch` exponential.
+ * Phase modulation input maps `int(-2^31 .. 2^31-1)` to `phase(-pi .. pi)`.
+ * Enters dedicated LFO mode when `maxpitch < 0.0038 * smprate`, supporting `minpitch` down to `1e-7 * smprate`.
+ *
+ * @note Uses C++11 `std::atomic` for SPSC thread safety between SetPhase() and Update()
+ *       (safe on ARM64 / weak memory models). Non-copyable.
+ */
 class RawSawOsc
 {
 public:
-	RawSawOsc(		float maxpitch,		// maximum oscillator frequency
-					float minpitch,		// minimum oscillator frequency
-					float smprate	);	// sample rate
-	void SetPhase(	float phase		);	// set phase synchronously (0..1)
-	void Update(	float* out,			// audio out
-					int samples,		// number of samples
-					float invsmp,		// 1/samples
-					float pitch,		// pitch control
-					int* pmod		);	// audio rate PM input
+	/**
+	 * @brief Creates a raw sawtooth / LFO oscillator.
+	 * @param[in] maxpitch Maximum oscillator frequency in Hz.
+	 * @param[in] minpitch Minimum oscillator frequency in Hz.
+	 * @param[in] smprate  Sample rate in Hz (`> 0`).
+	 */
+	RawSawOsc(		float maxpitch,
+					float minpitch,
+					float smprate	);
+	/**
+	 * @brief Sets the oscillator phase synchronously on the next Update() call.
+	 * @param[in] phase Wave pointer position in `0` (start) .. `1.0f` (end).
+	 */
+	void SetPhase(	float phase		);
+	/**
+	 * @brief Audio and control update.
+	 * @param[out] out     Audio output `out[0..samples-1]`.
+	 * @param[in]  samples Number of samples to generate.
+	 * @param[in]  invsmp  Reciprocal block length `1.0f / (float)samples`.
+	 * @param[in]  pitch   Exponential pitch control in `0` (`minpitch`) .. `1.0f` (`maxpitch`).
+	 * @param[in]  pmod    Audio-rate phase modulation input `pmod[0..samples-1]` in `-2^31 (-pi) .. 2^31-1 (pi)`.
+	 */
+	void Update(	float* out,
+					int samples,
+					float invsmp,
+					float pitch,
+					int* pmod		);
 private:
 	int phi;							// phase accumulator
 	int dphi;							// phase increment
@@ -447,67 +787,126 @@ private:
 	float pmin;							// minimum pitch
 };
 
-// convert audio to phase modulation signal
-// filter input -1..1 by 1st order lowpass with additional zero @ fs/2
-// and convert it to wrap_to_int(-2^34..2^34)
+/**
+ * @brief Converts a floating-point audio signal (`-1..1`) into an integer phase-modulation signal.
+ *
+ * Filters input through a 1st-order lowpass with an additional zero at `fs/2` and converts
+ * nominal `-1..1` input to `wrap_to_int(-2^34 .. 2^34)` (up to `+/- 4` periods of modulation depth
+ * when driving oscillators that map `2^31` to `pi`).
+ */
 class AudioToPM
 {
 public:
-	AudioToPM(	float smprate,			// sample rate
-				float fc=400.0f	);		// input cutoff frequency in Hz
-	void Update(float* in,				// audio in
-				int* out,				// phase modulation out
-				int samples,			// number of samples
-				float invsmp,			// 1/samples
-				float modint	);		// modulation intensity
+	/**
+	 * @brief Creates an audio-to-PM converter.
+	 * @param[in] smprate Sample rate in Hz (`> 0`).
+	 * @param[in] fc      Input lowpass cutoff frequency in Hz (default: `400.0f`).
+	 */
+	AudioToPM(	float smprate,
+				float fc=400.0f	);
+	/**
+	 * @brief Converts audio input to integer phase-modulation output.
+	 * @param[in]  in      Audio input `in[0..samples-1]` (nominal range `-1.0f..1.0f`).
+	 * @param[out] out     Wrapped integer phase-modulation output `out[0..samples-1]`.
+	 * @param[in]  samples Number of samples to process.
+	 * @param[in]  invsmp  Reciprocal block length `1.0f / (float)samples`.
+	 * @param[in]  modint  Modulation intensity in `0..1.0f`.
+	 */
+	void Update(float* in,
+				int* out,
+				int samples,
+				float invsmp,
+				float modint	);
 private:
 	float pmi,s1,c1,c2;
 };
 
-// hilbert transformer: generates two orthogonal output signals
-// max. phase error for f = 0.00015..0.49985fs is 0.017 degrees   
+/**
+ * @brief Hilbert transformer generating two orthogonal (90-degree quadrature) output signals.
+ *
+ * Maximum phase error is `0.017` degrees (`0.0003` rad) across `0.00015 .. 0.49985 * fs`.
+ */
 class Hilbert
 {
 public:
+	/** @brief Creates a Hilbert transformer. */
 	Hilbert();
-	void Update(float* in,				// audio in
-				float* out1,			// audio out1
-				float* out2,			// audio out2
-				int samples	);			// number of samples
+	/**
+	 * @brief Computes two quadrature phase-shifted outputs from @p in.
+	 * @param[in]  in      Audio input `in[0..samples-1]`.
+	 * @param[out] out1    Phase-shifted output `out1[0..samples-1]`.
+	 * @param[out] out2    Phase-shifted output `out2[0..samples-1]` leading @p out1 by 90 degrees.
+	 * @param[in]  samples Number of samples to process.
+	 * @note Anti-denormal scheme adds output noise spectrally concentrated at `0` and `fs/2` (amplitude ~`1e-15`).
+	 */
+	void Update(float* in,
+				float* out1,
+				float* out2,
+				int samples	);
 private:
 	float s[33];
 	int adidx;
 	float adtab[16];
 };
 
-// first order lowpass filter
-// exponential cutoff frequency control characteristic
+/**
+ * @brief First-order lowpass filter with exponential cutoff frequency control.
+ */
 class Lowpass1
 {
 public:
-	Lowpass1(	float smprate,			// sample rate
-				float fmin=5.0f	);		// minimum center frequency (Hz)
-	void Update(float* data,			// audio data
-				int samples,			// number of samples
-				float invsmp,			// 1/samples
-				float freq		);		// cutoff frequency control			
+	/**
+	 * @brief Creates a 1st-order lowpass filter.
+	 * @param[in] smprate Sample rate in Hz (`> 0`).
+	 * @param[in] fmin    Minimum -3 dB cutoff frequency in Hz (default: `5.0f`).
+	 */
+	Lowpass1(	float smprate,
+				float fmin=5.0f	);
+	/**
+	 * @brief Filters audio data in place.
+	 * @param[in,out] data    Audio buffer `data[0..samples-1]`.
+	 * @param[in]     samples Number of samples to process.
+	 * @param[in]     invsmp  Reciprocal block length `1.0f / (float)samples`.
+	 * @param[in]     freq    Exponential cutoff frequency control warped to infinity at top range:
+	 *                        `0` (`fmin`) .. `1.0f` (infinity).
+	 * @note Anti-denormal scheme adds output noise spectrally concentrated at `0` and `fs/2` (amplitude ~`1e-15`).
+	 */
+	void Update(float* data,
+				int samples,
+				float invsmp,
+				float freq		);
 private:
 	float s,fc,fscl1,fscl2;
 	int adidx;
 	float adtab[16];
 };
 
-// first order highpass filter
-// exponential cutoff frequency control characteristic
+/**
+ * @brief First-order highpass filter with exponential cutoff frequency control.
+ */
 class Highpass1
 {
 public:
-	Highpass1(	float smprate,			// sample rate
-				float fmin=5.0f	);		// minimum center frequency (Hz)
-	void Update(float* data,			// audio data
-				int samples,			// number of samples
-				float invsmp,			// 1/samples
-				float freq		);		// cutoff frequency	control			
+	/**
+	 * @brief Creates a 1st-order highpass filter.
+	 * @param[in] smprate Sample rate in Hz (`> 0`).
+	 * @param[in] fmin    Minimum -3 dB cutoff frequency in Hz (default: `5.0f`).
+	 */
+	Highpass1(	float smprate,
+				float fmin=5.0f	);
+	/**
+	 * @brief Filters audio data in place.
+	 * @param[in,out] data    Audio buffer `data[0..samples-1]`.
+	 * @param[in]     samples Number of samples to process.
+	 * @param[in]     invsmp  Reciprocal block length `1.0f / (float)samples`.
+	 * @param[in]     freq    Exponential cutoff frequency control warped to infinity at top range:
+	 *                        `0` (`fmin`) .. `1.0f` (infinity).
+	 * @note Anti-denormal scheme adds output noise spectrally concentrated at `0` and `fs/2` (amplitude ~`1e-15`).
+	 */
+	void Update(float* data,
+				int samples,
+				float invsmp,
+				float freq		);
 private:
 	float s,fc,fscl1,fscl2;
 	int adidx;
