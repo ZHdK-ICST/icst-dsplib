@@ -189,13 +189,13 @@ void WaveOsc::Update(float* d, int samples, float invsmp, float pitch,
 	for (i=0; i<samples; i++) {
 
 		// wave read pointer
-		j = phi + pmod[i];							// get phase modulated
+		j = static_cast<int>(static_cast<unsigned int>(phi) + static_cast<unsigned int>(pmod[i]));	// get phase modulated
 		idx = static_cast<int> (					// position index ..
 				static_cast<unsigned int>(j)		// 
 					>> pshift	);					//
 		frac = pscl*static_cast<float>(j & pmask);	// and fractional part 
 		cfrac = 1.0f - frac;						//
-		phi += dphi;								// update + wrap phase
+		phi = static_cast<int>(static_cast<unsigned int>(phi) + static_cast<unsigned int>(dphi));	// update + wrap phase
 		dphi += df;									// update frequency
 		
 		// wave selection
@@ -1328,9 +1328,9 @@ void FMOsc::UpdateCar(	float* out, int samples, float invsmp, float pitch,
 	if (add) {
 		for (i=0; i<samples; i++) {
 			tval = static_cast<int>
-				(tab[abs((phi + pmod[i] + (fb >> 15)*tval) >> 17)]);
+				(tab[abs(static_cast<int>(static_cast<unsigned int>(phi) + static_cast<unsigned int>(pmod[i]) + static_cast<unsigned int>(fb >> 15)*static_cast<unsigned int>(tval)) >> 17)]);
 			out[i] += (fampl*static_cast<float>(tval));
-			phi += dphi;
+			phi = static_cast<int>(static_cast<unsigned int>(phi) + static_cast<unsigned int>(dphi));
 			dphi += df;
 			fb += dfb;
 			fampl += dampl;
@@ -1339,9 +1339,9 @@ void FMOsc::UpdateCar(	float* out, int samples, float invsmp, float pitch,
 	else {
 		for (i=0; i<samples; i++) {
 			tval = static_cast<int>
-				(tab[abs((phi + pmod[i] + (fb >> 15)*tval) >> 17)]);
+				(tab[abs(static_cast<int>(static_cast<unsigned int>(phi) + static_cast<unsigned int>(pmod[i]) + static_cast<unsigned int>(fb >> 15)*static_cast<unsigned int>(tval)) >> 17)]);
 			out[i] = fampl*static_cast<float>(tval);
-			phi += dphi;
+			phi = static_cast<int>(static_cast<unsigned int>(phi) + static_cast<unsigned int>(dphi));
 			dphi += df;
 			fb += dfb;
 			fampl += dampl;
@@ -1371,9 +1371,9 @@ void FMOsc::UpdateMod(	int* out, int samples, float invsmp, float pitch,
 	if (add) {
 		for (i=0; i<samples; i++) {
 			tval = static_cast<int>
-				(tab[abs((phi + pmod[i] + (fb >> 15)*tval) >> 17)]);
-			out[i] += ((ampl >> 10)*tval);
-			phi += dphi;
+				(tab[abs(static_cast<int>(static_cast<unsigned int>(phi) + static_cast<unsigned int>(pmod[i]) + static_cast<unsigned int>(fb >> 15)*static_cast<unsigned int>(tval)) >> 17)]);
+			out[i] = static_cast<int>(static_cast<unsigned int>(out[i]) + static_cast<unsigned int>(ampl >> 10)*static_cast<unsigned int>(tval));
+			phi = static_cast<int>(static_cast<unsigned int>(phi) + static_cast<unsigned int>(dphi));
 			dphi += df;
 			fb += dfb;
 			ampl += dampl;
@@ -1382,9 +1382,9 @@ void FMOsc::UpdateMod(	int* out, int samples, float invsmp, float pitch,
 	else {
 		for (i=0; i<samples; i++) {
 			tval = static_cast<int>
-				(tab[abs((phi + pmod[i] + (fb >> 15)*tval) >> 17)]);
-			out[i] = (ampl >> 10)*tval;
-			phi += dphi;
+				(tab[abs(static_cast<int>(static_cast<unsigned int>(phi) + static_cast<unsigned int>(pmod[i]) + static_cast<unsigned int>(fb >> 15)*static_cast<unsigned int>(tval)) >> 17)]);
+			out[i] = static_cast<int>(static_cast<unsigned int>(ampl >> 10)*static_cast<unsigned int>(tval));
+			phi = static_cast<int>(static_cast<unsigned int>(phi) + static_cast<unsigned int>(dphi));
 			dphi += df;
 			fb += dfb;
 			ampl += dampl;
@@ -1568,15 +1568,15 @@ void RawSawOsc::Update(float* out, int samples, float invsmp,
 	// audio rate processing
 	if (mode == 0) {	// audio mode
 		for (i=0; i<samples; i++) {
-			out[i] = 4.65661287e-10f*static_cast<float>(phi + pmod[i]);
-			phi += dphi;
+			out[i] = 4.65661287e-10f*static_cast<float>(static_cast<int>(static_cast<unsigned int>(phi) + static_cast<unsigned int>(pmod[i])));
+			phi = static_cast<int>(static_cast<unsigned int>(phi) + static_cast<unsigned int>(dphi));
 			dphi += df;
 		}
 	}
 	else {	// LFO mode
 		for (i=0; i<samples; i++) {
-			out[i] = 4.65661287e-10f*static_cast<float>(phi + pmod[i]);
-			phi += (dphi>>8);
+			out[i] = 4.65661287e-10f*static_cast<float>(static_cast<int>(static_cast<unsigned int>(phi) + static_cast<unsigned int>(pmod[i])));
+			phi = static_cast<int>(static_cast<unsigned int>(phi) + static_cast<unsigned int>(dphi >> 8));
 			dphi += df;
 		}
 	}
@@ -1610,7 +1610,7 @@ void AudioToPM::Update(	float* in, int* out, int samples, float invsmp,
 	float adn[2] = {ANTI_DENORMAL_FLOAT, -0.28f*ANTI_DENORMAL_FLOAT};
 	for (int i=0; i<samples; i++) {
 		x = pmi*in[i] + c2*s1 + adn[i & 1];
-		out[i] = SpecMath::fdtoi(static_cast<double>(x + s1)) << 4;
+		out[i] = static_cast<int>(static_cast<unsigned int>(SpecMath::fdtoi(static_cast<double>(x + s1))) << 4);
 		s1 = x;
 		pmi += dpmi;
 	}
