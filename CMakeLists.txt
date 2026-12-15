@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(icst-dsplib VERSION 1.3.0 LANGUAGES CXX)
+project(icst-dsplib VERSION 1.2.2 LANGUAGES CXX)
 
 option(BUILD_SHARED_LIBS "Build shared libraries instead of static libraries" OFF)
 option(ICSTDSP_BUILD_EXAMPLES "Build basic C++ example" ON)

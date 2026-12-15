@@ -1,5 +1,7 @@
 # ICST DSP Library (`icst-dsplib`)
 
+[![CI](https://github.com/ZHdK-ICST/icst-dsplib/actions/workflows/ci.yml/badge.svg)](https://github.com/ZHdK-ICST/icst-dsplib/actions/workflows/ci.yml)
+
 C++ digital signal processing library originally developed by **Beat Frei** at the **Institute for Computer Music and Sound Technology (ICST)**, Zurich University of the Arts (ZHdK), with subsequent maintenance and examples by **Stefano Papetti**.
 
 The library provides ~380 routines optimized for real-time audio and measurement applications (with optional SSE2 intrinsics) across general block signal processing, specialized math, audio analysis, audio synthesis, neural networks, audio file I/O, and Windows-only 2D visualization (`Chart`).
@@ -19,6 +21,11 @@ The library provides ~380 routines optimized for real-time audio and measurement
   - Added missing `#include <cstring>` for `memmove`/`memcpy` in `src/BlkDsp.cpp`.
   - Clarified comments for all-pole IIR and auto-evolving time-varying 1st-order filters (`src/AudioAnalysis.cpp`, `src/BlkDsp.h`, `src/BlkDsp.cpp`) and MFC build notes (`src/Common.h`).
   - Added class diagram (`doc/ICST_DSP_ClassDiagram.png`) and usage examples (`examples/`).
+- **`v1.2.2`** (2026, Stefano Papetti):
+  - Added CMake build system (`CMakeLists.txt`) supporting static and shared library builds, automatic SSE2 detection (`ICSTDSP_USE_SSE2`), basic example, and CTest integration.
+  - Fixed cross-platform portability issues: `#include "Common.h"` case sensitivity across `src/*.cpp`, missing `#include <cstdint>` in `src/Common.h`, `const char*` filename parameters in `AudioFile`, and unused parameters in `examples/basic/main.cpp`.
+  - Fixed signed integer overflow UB in `VAOsc::Update` phase wrap-around (`src/AudioSynth.cpp`).
+  - Added dependency-free CTest core unit test suite (`tests/test_core.cpp`) and GitHub Actions CI across Linux (including ASan/UBSan), macOS, and Windows.
 
 ## Building with CMake
 
