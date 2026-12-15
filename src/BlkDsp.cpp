@@ -7607,7 +7607,7 @@ bool CircBuffer::Write(float* d, int n)
 		if ((rptr > wptr) || (rptr < nwptr)) {return false;}
 		else {
 			memcpy(data+wptr,d,(bsize-wptr)*sizeof(float));
-			memcpy(data,d,nwptr*sizeof(float));
+			memcpy(data,d+(bsize-wptr),nwptr*sizeof(float));
 			wptr = nwptr;
 		}
 	}
@@ -7630,7 +7630,7 @@ bool CircBuffer::Read(float* d, int n)
 		if ((wptr >= rptr) || (wptr < nrptr)) {return false;}
 		else {
 			memcpy(d,data+rptr,(bsize-rptr)*sizeof(float));
-			memcpy(d,data,nrptr*sizeof(float));
+			memcpy(d+(bsize-rptr),data,nrptr*sizeof(float));
 			rptr = nrptr;
 		}
 	}
@@ -7653,7 +7653,7 @@ bool CircBuffer::ReadPassive(float* d, int n, int offset)
 		if ((wptr >= start) || (wptr < end)) {return false;}
 		else {
 			memcpy(d,data+start,(bsize-start)*sizeof(float));
-			memcpy(d,data,end*sizeof(float));
+			memcpy(d+(bsize-start),data,end*sizeof(float));
 		}
 	}
 	return true;
