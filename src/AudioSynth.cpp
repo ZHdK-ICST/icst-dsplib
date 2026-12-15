@@ -1472,9 +1472,9 @@ void VAOsc::Update(float* out,	int samples, float invsmp,
 	case 0:
 		// sawtooth audio rate processing
 		for (i=0; i<samples; i++) {
-			sphi = phi + pmod[i];
+			sphi = static_cast<int>(static_cast<unsigned int>(phi) + static_cast<unsigned int>(pmod[i]));
 			x = static_cast<float>(sphi);
-			sphi = abs(static_cast<signed int>(sphi - 2147483647 - 1) >> 1);
+			sphi = abs(static_cast<signed int>(static_cast<unsigned int>(sphi) ^ 0x80000000u) >> 1);
 			if (dphi > sphi) {
 				tmp = invf + i*dinvf;
 				// ideal function, slow: idx = MulDiv(sphi,4096,dphi);
@@ -1483,7 +1483,7 @@ void VAOsc::Update(float* out,	int samples, float invsmp,
 				if (x >= 0) {x -= tab[idx];} else {x += tab[idx];}
 			}
 			out[i] = prevout = 7.16401977e-10f*x - 0.53846153f*prevout;
-			phi += dphi;
+			phi = static_cast<int>(static_cast<unsigned int>(phi) + static_cast<unsigned int>(dphi));
 			dphi += df;
 		}
 		break;
@@ -1495,12 +1495,12 @@ void VAOsc::Update(float* out,	int samples, float invsmp,
 
 		// pulse audio rate processing
 		for (i=0; i<samples; i++) {
-			sphi = phi + pmod[i];
-			sphi2 = (pw << 1) - sphi;
+			sphi = static_cast<int>(static_cast<unsigned int>(phi) + static_cast<unsigned int>(pmod[i]));
+			sphi2 = static_cast<int>((static_cast<unsigned int>(pw) << 1) - static_cast<unsigned int>(sphi));
 			x = static_cast<float>(sphi);
-			sphi = abs(static_cast<signed int>(sphi - 2147483647 - 1) >> 1);
+			sphi = abs(static_cast<signed int>(static_cast<unsigned int>(sphi) ^ 0x80000000u) >> 1);
 			x2 = static_cast<float>(sphi2);
-			sphi2 = abs(static_cast<signed int>(sphi2 - 2147483647 - 1) >> 1);
+			sphi2 = abs(static_cast<signed int>(static_cast<unsigned int>(sphi2) ^ 0x80000000u) >> 1);
 			if (dphi > sphi) {
 				tmp = invf + i*dinvf;
 				idx = __min(131071,
@@ -1514,7 +1514,7 @@ void VAOsc::Update(float* out,	int samples, float invsmp,
 				if (x2 >= 0) {x2 -= tab[idx];} else {x2 += tab[idx];}					
 			}
 			out[i] = prevout = 3.58200988e-10f*(x + x2) - 0.53846153f*prevout;
-			phi += dphi;
+			phi = static_cast<int>(static_cast<unsigned int>(phi) + static_cast<unsigned int>(dphi));
 			dphi += df;
 			pw += dpw;
 		}
