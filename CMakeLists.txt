@@ -34,6 +34,7 @@ target_include_directories(icst_dsp
     PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
+target_compile_features(icst_dsp PUBLIC cxx_std_11)
 
 if(NOT ICSTDSP_USE_SSE2)
     target_compile_definitions(icst_dsp PUBLIC ICSTLIB_NO_SSEOPT)

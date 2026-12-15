@@ -108,7 +108,8 @@ WaveOsc::WaveOsc(int tablesize, int tables, float maxpitch, float minpitch,
 		pscl *= 2.0f;
 	}
 
-	nphi = pccnt1 = pccnt2 = 0;
+	nphi = pccnt2 = 0;
+	pccnt1.store(0, std::memory_order_relaxed);
 }
 
 // destruction
@@ -163,9 +164,8 @@ void WaveOsc::SetPhase(float phase)
 {
 	phase = __max(0,__min(1.0f,phase));
 	nphi = SpecMath::fdtoi(1073741824.0*static_cast<double>(phase)) << 2;
-	volatile int tmp = nphi;		// this trick ensures that pccnt1 is never
-	if (nphi == tmp) {pccnt1++;}	// incremented before nphi has been updated	
-}									// for x86/AMD64/ECMA memory models
+	pccnt1.fetch_add(1, std::memory_order_release);
+}
 
 // audio and control update
 void WaveOsc::Update(float* d, int samples, float invsmp, float pitch, 
@@ -183,7 +183,7 @@ void WaveOsc::Update(float* d, int samples, float invsmp, float pitch,
 	x = pmin*SpecMath::fexp(pconv*__max(__min(pitch + pitchmod,1.0f),0));
 	df = SpecMath::ffdtoi(static_cast<double>(invsmp)*
 					(static_cast<double>(x) - static_cast<double>(dphi)));
-	while (pccnt1 != pccnt2) {phi = nphi; pccnt2++;}
+	while (pccnt1.load(std::memory_order_acquire) != pccnt2) {phi = nphi; pccnt2++;}
 
 	// audio rate processing
 	for (i=0; i<samples; i++) {
@@ -578,7 +578,8 @@ Envelope::Envelope(float tmax, float tmin, int maxsegs)
 		endlevel[i] = time[i] = timemodint[i] = 0;
 	}
 	levelmodint = 0;
-	evcnt1 = evcnt2 = event = 0;
+	evcnt2 = event = 0;
+	evcnt1.store(0, std::memory_order_relaxed);
 	
 	// set time scale factors according to control range
 	tmin = __max(1.0f,__min(500000.0f,tmin));
@@ -603,7 +604,7 @@ void Envelope::Update(float* out, int values, float tmod, float lmod)
 	int i,pts;
 
 	// check for events
-	while (evcnt1 != evcnt2) {
+	while (evcnt1.load(std::memory_order_acquire) != evcnt2) {
 		switch(event) {
 		case 0:	// key down
 				SetSegment(0,cout,tmod,lmod); break;
@@ -708,10 +709,9 @@ void Envelope::SetSegment(int newseg, float startlevel, float tmod, float lmod)
 // create event
 void Envelope::Event(int id)
 {
-	event = id;						
-	volatile int tmp = event;		// this trick ensures that evcnt1 is never
-	if (event == tmp) {evcnt1++;}	// incremented before event has been updated
-}									// for x86/AMD64/ECMA memory models
+	event = id;
+	evcnt1.fetch_add(1, std::memory_order_release);
+}
 
 // set envelope parameters
 void Envelope::SetParam(int pid, float value, int segment)
@@ -1285,7 +1285,8 @@ FMOsc::FMOsc(float maxpitch, float minpitch, float smprate)
 	pconv = logf(maxpitch/minpitch);
 	
 	// init states
-	phi = dphi = ampl = fb = tval = nphi = pccnt1 = pccnt2 = 0; fampl = 0;
+	phi = dphi = ampl = fb = tval = nphi = pccnt2 = 0; fampl = 0;
+	pccnt1.store(0, std::memory_order_relaxed);
 
 	instances++;
 	csFMOsc.Leave();						// single thread access off
@@ -1305,9 +1306,8 @@ void FMOsc::SetPhase(float phase)
 {
 	phase = __max(0,__min(1.0f,phase));
 	nphi = SpecMath::fdtoi(1073741824.0*static_cast<double>(phase)) << 2;
-	volatile int tmp = nphi;		// this trick ensures that pccnt1 is never
-	if (nphi == tmp) {pccnt1++;}	// incremented before nphi has been updated			
-}									// for x86/AMD64/ECMA memory models
+	pccnt1.fetch_add(1, std::memory_order_release);
+}
 
 // carrier audio and control update
 void FMOsc::UpdateCar(	float* out, int samples, float invsmp, float pitch,
@@ -1323,7 +1323,7 @@ void FMOsc::UpdateCar(	float* out, int samples, float invsmp, float pitch,
 	x = 0.63f*FLT_INTMAX*__max(__min(fbk,1.0f),0);
 	dfb = SpecMath::ffdtoi(static_cast<double>(invsmp)*
 					(static_cast<double>(x) - static_cast<double>(fb)));
-	while (pccnt1 != pccnt2) {phi = nphi; tval = 0; pccnt2++;}
+	while (pccnt1.load(std::memory_order_acquire) != pccnt2) {phi = nphi; tval = 0; pccnt2++;}
 
 	// audio rate processing
 	if (add) {
@@ -1366,7 +1366,7 @@ void FMOsc::UpdateMod(	int* out, int samples, float invsmp, float pitch,
 	x = 0.63f*FLT_INTMAX*__max(__min(fbk,1.0f),0);
 	dfb = SpecMath::ffdtoi(static_cast<double>(invsmp)*
 					(static_cast<double>(x) - static_cast<double>(fb)));
-	while (pccnt1 != pccnt2) {phi = nphi; tval = 0; pccnt2++;}
+	while (pccnt1.load(std::memory_order_acquire) != pccnt2) {phi = nphi; tval = 0; pccnt2++;}
 
 	// audio rate processing
 	if (add) {
@@ -1425,7 +1425,8 @@ VAOsc::VAOsc(float maxpitch, float minpitch, float smprate)
 	pconv = logf(maxpitch/minpitch);
 	
 	// init states
-	phi = dphi = shp = nphi = pccnt1 = pccnt2 = 0;
+	phi = dphi = shp = nphi = pccnt2 = 0;
+	pccnt1.store(0, std::memory_order_relaxed);
 	invf = 2147483647; pw = -1073741824;
 	prevout = 0;
 
@@ -1450,9 +1451,8 @@ void VAOsc::SetPhase(float phase)
 {
 	phase = __max(0,__min(1.0f,phase));
 	nphi = SpecMath::fdtoi(1073741824.0*static_cast<double>(phase)) << 2;
-	volatile int tmp = nphi;		// this trick ensures that pccnt1 is never
-	if (nphi == tmp) {pccnt1++;}	// incremented before nphi has been	updated		
-}									// for x86/AMD64/ECMA memory models 
+	pccnt1.fetch_add(1, std::memory_order_release);
+}
 
 // audio and control update
 void VAOsc::Update(float* out,	int samples, float invsmp,
@@ -1467,7 +1467,7 @@ void VAOsc::Update(float* out,	int samples, float invsmp,
 	x = 562949953421312.0f/x;
 	dinvf = SpecMath::ffdtoi(static_cast<double>(invsmp)*
 					(static_cast<double>(x) - static_cast<double>(invf)));
-	while (pccnt1 != pccnt2) {phi = nphi; pccnt2++;}
+	while (pccnt1.load(std::memory_order_acquire) != pccnt2) {phi = nphi; pccnt2++;}
 
 	switch(shp) {
 	case 0:
@@ -1542,7 +1542,8 @@ RawSawOsc::RawSawOsc(float maxpitch, float minpitch, float smprate)
 	pconv = logf(maxpitch/minpitch);
 
 	// init states
-	phi = dphi = nphi = pccnt1 = pccnt2 = 0;
+	phi = dphi = nphi = pccnt2 = 0;
+	pccnt1.store(0, std::memory_order_relaxed);
 }
 
 // set phase synchronously (0..1)
@@ -1550,9 +1551,8 @@ void RawSawOsc::SetPhase(float phase)
 {
 	phase = __max(0,__min(1.0f,phase));
 	nphi = SpecMath::fdtoi(1073741824.0*static_cast<double>(phase)) << 2;
-	volatile int tmp = nphi;		// this trick ensures that pccnt1 is never
-	if (nphi == tmp) {pccnt1++;}	// incremented before nphi has been	updated		
-}									// for x86/AMD64/ECMA memory models 
+	pccnt1.fetch_add(1, std::memory_order_release);
+}
 
 // audio and control update
 void RawSawOsc::Update(float* out, int samples, float invsmp,
@@ -1564,7 +1564,7 @@ void RawSawOsc::Update(float* out, int samples, float invsmp,
 	x = pmin*SpecMath::fexp(pconv*__max(__min(pitch,1.0f),0));
 	df = SpecMath::ffdtoi(static_cast<double>(invsmp)*
 					(static_cast<double>(x) - static_cast<double>(dphi)));
-	while (pccnt1 != pccnt2) {phi = nphi; pccnt2++;}
+	while (pccnt1.load(std::memory_order_acquire) != pccnt2) {phi = nphi; pccnt2++;}
 
 	// audio rate processing
 	if (mode == 0) {	// audio mode

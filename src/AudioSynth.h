@@ -1,6 +1,6 @@
 // AudioSynth.h
 //************************** audio synthesis library *****************************
-// multithreading capability for x86/AMD64/ECMA memory models:
+// multithreading capability (single-producer/single-consumer via std::atomic):
 //	Update() runs in parallel with any other method called from a separate thread
 //
 // This code is part of the ICST DSP Library version 1.2. It is released
@@ -9,6 +9,8 @@
 
 #ifndef _ICST_DSPLIB_AUDIOSYNTH_INCLUDED
 #define _ICST_DSPLIB_AUDIOSYNTH_INCLUDED
+
+#include <atomic>
 
 namespace icstdsp {		// begin library specific namespace
 
@@ -62,7 +64,8 @@ private:
 	int wmask;							// c.d.w.s. to wave frac mask
 	float wscl;							// c.d.w.s. to wave frac factor
 	double wconv;						// control input to wave no factor
-	int nphi,pccnt1,pccnt2;				// SetPhase aux variables
+	int nphi,pccnt2;					// SetPhase aux variables
+	std::atomic<int> pccnt1;			// SetPhase sync counter
 	WaveOsc& operator = (const WaveOsc& src);	// do not allow copies
 	WaveOsc(const WaveOsc& src);				// and assignments
 };
@@ -243,7 +246,8 @@ private:
 	float* timemodint;					// .. time modulation intensity		
 	float levelmodint;					// global level modulation intensity
 	int event;							// most recent event
-	int evcnt1,evcnt2;					// event counters
+	int evcnt2;							// event counter (reader)
+	std::atomic<int> evcnt1;			// event counter (writer)
 	int sgm;							// current segment index
 	int cnt;							// segment countdown counter
 	float cout;							// current output value
@@ -375,7 +379,8 @@ private:
 	int ampl;							// amplitude (modulator output)
 	int fb;								// PM feedback intensity
 	int tval;							// last cosine table value
-	int nphi,pccnt1,pccnt2;				// SetPhase aux variables
+	int nphi,pccnt2;					// SetPhase aux variables
+	std::atomic<int> pccnt1;			// SetPhase sync counter
 	float pconv;						// pitch conversion factor
 	float pmin;							// minimum pitch
 	float fampl;						// amplitude (carrier output)
@@ -406,7 +411,8 @@ private:
 	int dphi;							// phase increment
 	int invf;							// frequency complement
 	int pw;								// pulse width
-	int nphi,pccnt1,pccnt2;				// SetPhase aux variables
+	int nphi,pccnt2;					// SetPhase aux variables
+	std::atomic<int> pccnt1;			// SetPhase sync counter
 	float prevout;						// previous output value
 	float pconv;						// pitch conversion factor
 	float pmin;							// minimum pitch
@@ -434,7 +440,8 @@ public:
 private:
 	int phi;							// phase accumulator
 	int dphi;							// phase increment
-	int nphi,pccnt1,pccnt2;				// SetPhase aux variables
+	int nphi,pccnt2;					// SetPhase aux variables
+	std::atomic<int> pccnt1;			// SetPhase sync counter
 	int mode;							// mode (0:audio, 1:LFO)
 	float pconv;						// pitch conversion factor
 	float pmin;							// minimum pitch

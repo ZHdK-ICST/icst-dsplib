@@ -24,6 +24,8 @@
 #ifndef _ICST_DSPLIB_AUDIOFILE_INCLUDED
 #define _ICST_DSPLIB_AUDIOFILE_INCLUDED
 
+#include <atomic>
+
 namespace icstdsp {		// begin library specific namespace
 
 //*** specific error codes ***
@@ -104,8 +106,8 @@ public:
 private:								//*** see AudioFile.cpp for details	***	
 	FILE* file;									
 	float* audio;						
-	volatile bool safe;							
-	volatile bool locked;						
+	std::atomic<bool> safe;
+	std::atomic<bool> locked;
 	unsigned int size;  				
 	unsigned int rate;  				
 	unsigned int spkpos;  				
