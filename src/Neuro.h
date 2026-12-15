@@ -2,9 +2,11 @@
  * @file Neuro.h
  * @brief Neural networks, Kohonen self-organizing maps, k-means, PCA, and FastICA.
  *
- * This code is part of the ICST DSP Library version 1.2. It is released
- * under the 2-clause BSD license. Copyright (c) 2008-2010, Zurich
- * University of the Arts, Beat Frei. All rights reserved.
+ * This code is part of the ICST DSP Library. It is released under the
+ * 2-clause BSD license.
+ * Copyright (c) 2008-2010, Zurich University of the Arts, Beat Frei.
+ * Copyright (c) 2011-2026, Zurich University of the Arts, Stefano Papetti.
+ * All rights reserved.
  */
 
 #ifndef _ICST_DSPLIB_NEURO_INCLUDED

@@ -19,6 +19,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: Install Doxygen and Graphviz
         run: |
@@ -32,7 +34,9 @@ jobs:
           -o docs/doxygen-awesome.css
 
       - name: Build documentation
-        run: doxygen docs/Doxyfile
+        run: |
+          DOC_VERSION=$(git describe --tags --always)
+          (cat docs/Doxyfile; echo "PROJECT_NUMBER = ${DOC_VERSION}") | doxygen -
 
       - name: Setup Pages
         uses: actions/configure-pages@v6

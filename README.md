@@ -74,6 +74,6 @@ The Max/Pd externals in `examples/max-pd-flext/` (and their accompanying patches
 ## License and Attribution
 
 - **ICST DSP Library**: Released under the **BSD 2-Clause License** (see [LICENSE](LICENSE)).
-  - Original library (v1.2.0): Copyright © 2008–2010, Zurich University of the Arts, Beat Frei.
-  - Maintenance and additions (v1.2.1, formerly v1.2a): Copyright © 2012–2017, Zurich University of the Arts, Stefano Papetti.
+  - **Original author**: Beat Frei, ICST, Zurich University of the Arts — Copyright © 2008–2010, Zurich University of the Arts, Beat Frei.
+  - **Maintenance & modernization**: Stefano Papetti, ICST, Zurich University of the Arts — Copyright © 2011–2026, Zurich University of the Arts, Stefano Papetti.
 - **Ooura FFT (`src/fftooura.h`, `src/fftoourad.cpp`, `src/fftoouraf.cpp`)**: Copyright © 1996–2001 Takuya Ooura. Permissively licensed for any use (including commercial) without fee; see the header comment in `src/fftooura.h` for details.

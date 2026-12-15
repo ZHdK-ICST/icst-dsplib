@@ -1,5 +1,9 @@
 // test_ICST_DSP.cpp : Test application using the icstdsp lib
 //
+// This code is part of the ICST DSP Library. It is released under the
+// 2-clause BSD license.
+// Copyright (c) 2011-2026, Zurich University of the Arts, Stefano Papetti.
+// All rights reserved.
 
 #include <cstdio>
 #include <iostream>
