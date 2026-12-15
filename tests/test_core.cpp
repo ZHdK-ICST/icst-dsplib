@@ -230,6 +230,23 @@ void test_specmath() {
     float cub_y[4] = {0.0f, 1.0f, 2.0f, 3.0f};
     CHECK(std::fabs(SpecMath::fitcubic(cub_y, 0.5f) - 1.5f) < 1e-5f);
 
+    // 7. Chebyshev polynomials T0..T5 (regression test for uninitialized temp[])
+    const double expected_t[6][6] = {
+        { 1.0,  0.0,  0.0,   0.0, 0.0,  0.0}, // T0(x) = 1
+        { 0.0,  1.0,  0.0,   0.0, 0.0,  0.0}, // T1(x) = x
+        {-1.0,  0.0,  2.0,   0.0, 0.0,  0.0}, // T2(x) = 2x^2 - 1
+        { 0.0, -3.0,  0.0,   4.0, 0.0,  0.0}, // T3(x) = 4x^3 - 3x
+        { 1.0,  0.0, -8.0,   0.0, 8.0,  0.0}, // T4(x) = 8x^4 - 8x^2 + 1
+        { 0.0,  5.0,  0.0, -20.0, 0.0, 16.0}, // T5(x) = 16x^5 - 20x^3 + 5x
+    };
+    for (int deg = 0; deg <= 5; ++deg) {
+        double c[6] = {99.0, 99.0, 99.0, 99.0, 99.0, 99.0};
+        SpecMath::chebypoly(c, deg);
+        for (int k = 0; k <= deg; ++k) {
+            CHECK(std::fabs(c[k] - expected_t[deg][k]) < 1e-12);
+        }
+    }
+
     std::printf("[PASS] SpecMath\n");
 }
 
