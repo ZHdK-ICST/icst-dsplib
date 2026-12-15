@@ -5592,14 +5592,15 @@ void BlkDsp::delay(float* d, float* r, int size, float* c, int& cp, int n)
 // static FIR filter
 // H(z) = b[0] + b[1]z^-1 +... + b[order]z^-order
 // c[0..order-1]:	continuation data (init:0)
+// work[0..order-1]:	caller-supplied scratch buffer (real-time-safe overloads)
 // NOTE: time-varying versions are made of 2 static filters and xfade
-void BlkDsp::fir(float* d, int size, float* b, int order, float* c)
+void BlkDsp::fir(float* d, int size, float* b, int order, float* c, float* work)
 {
+	if (size <= 0 || order <= 0) {return;}
 	int i,j; float acc;
 	int len = __min(order,size);
-	float* temp; temp = new float[order];
-	for (i=0; i<len; i++) {temp[i] = d[size-i-1];}
-	for (i=len; i<order; i++) {temp[i] = c[i-len];}
+	for (i=0; i<len; i++) {work[i] = d[size-i-1];}
+	for (i=len; i<order; i++) {work[i] = c[i-len];}
 #ifdef ICSTLIB_NO_SSEOPT
 	for (i=size-1; i>=order; i--) {
 		acc = b[0]*d[i]; for (j=1; j<=order; j++) {acc += (b[j]*d[i-j]);}
@@ -5648,16 +5649,15 @@ void BlkDsp::fir(float* d, int size, float* b, int order, float* c)
 		for (j=i+1; j<=order; j++) {acc += (b[j]*c[j-i-1]);}
 		d[i]=acc;
 	}
-	for (i=0; i<order; i++) {c[i] = temp[i];}
-	delete[] temp;
+	for (i=0; i<order; i++) {c[i] = work[i];}
 }
-void BlkDsp::fir(float* d, int size, double* b, int order, float* c)
+void BlkDsp::fir(float* d, int size, double* b, int order, float* c, float* work)
 {
+	if (size <= 0 || order <= 0) {return;}
 	int i,j; double acc;
 	int len = __min(order,size);
-	float* temp; temp = new float[order];
-	for (i=0; i<len; i++) {temp[i]=d[size-i-1];}
-	for (i=len; i<order; i++) {temp[i]=c[i-len];}
+	for (i=0; i<len; i++) {work[i]=d[size-i-1];}
+	for (i=len; i<order; i++) {work[i]=c[i-len];}
 	for (i=size-1; i>=order; i--) {
 		acc = b[0]*static_cast<double>(d[i]);
 		for (j=1; j<=order; j++) {
@@ -5672,7 +5672,20 @@ void BlkDsp::fir(float* d, int size, double* b, int order, float* c)
 			acc += (b[j]*static_cast<double>(c[j-i-1]));}
 		d[i] = static_cast<float>(acc);
 	}
-	for (i=0; i<order; i++) {c[i]=temp[i];}
+	for (i=0; i<order; i++) {c[i]=work[i];}
+}
+void BlkDsp::fir(float* d, int size, float* b, int order, float* c)
+{
+	if (size <= 0 || order <= 0) {return;}
+	float* temp = new float[order];
+	fir(d, size, b, order, c, temp);
+	delete[] temp;
+}
+void BlkDsp::fir(float* d, int size, double* b, int order, float* c)
+{
+	if (size <= 0 || order <= 0) {return;}
+	float* temp = new float[order];
+	fir(d, size, b, order, c, temp);
 	delete[] temp;
 }
 

@@ -480,6 +480,7 @@ void SampleOsc::PreComp(float* d, int length, int looplen, float srate)
 						0.1849f,-0.1067f,0.0561f,-0.0251f,0.0074f			};
 	// filtering
 	int i,j; float pad[16] = {0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0};
+	float work[16];
 	looplen = __min(length,looplen);
 	if (looplen > 0) {
 		j = length - looplen;
@@ -490,8 +491,8 @@ void SampleOsc::PreComp(float* d, int length, int looplen, float srate)
 		}
 	}
 	else {BlkDsp::set(d+length,0,16);}
-	if (srate > 47500.0f) {BlkDsp::fir(d,length+16,bhf,16,pad);}
-	else {BlkDsp::fir(d,length+16,blf,16,pad);}
+	if (srate > 47500.0f) {BlkDsp::fir(d,length+16,bhf,16,pad,work);}
+	else {BlkDsp::fir(d,length+16,blf,16,pad,work);}
 }
 
 // audio and control update

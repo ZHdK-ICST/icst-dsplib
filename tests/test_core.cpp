@@ -116,6 +116,58 @@ void test_blkdsp() {
     CHECK(std::fabs(fir_d[2] - 0.25f) < 1e-6f);
     CHECK(std::fabs(fir_d[3]) < 1e-6f);
 
+    // 5b. Bit-exact equivalence between 5-arg and 6-arg (real-time-safe) BlkDsp::fir
+    {
+        constexpr int kOrder = 6;
+        float bf[kOrder + 1] = {0.1f, -0.25f, 0.4f, 0.5f, -0.15f, 0.08f, -0.03f};
+        double bd[kOrder + 1] = {0.1, -0.25, 0.4, 0.5, -0.15, 0.08, -0.03};
+        // Exercise both size < order (block 0: 4 samples) and size >= order (block 1: 37 samples)
+        const int block_sizes[2] = {4, 37};
+        float c5f[kOrder] = {}, c6f[kOrder] = {}, workf[kOrder] = {};
+        float c5d[kOrder] = {}, c6d[kOrder] = {}, workd[kOrder] = {};
+        int sample_idx = 0;
+        for (int blk = 0; blk < 2; ++blk) {
+            int n = block_sizes[blk];
+            std::vector<float> in(n);
+            for (int i = 0; i < n; ++i, ++sample_idx) {
+                in[i] = std::sin(0.17f * static_cast<float>(sample_idx)) +
+                        0.3f * std::cos(0.53f * static_cast<float>(sample_idx));
+            }
+            std::vector<float> f5 = in, f6 = in;
+            BlkDsp::fir(f5.data(), n, bf, kOrder, c5f);
+            BlkDsp::fir(f6.data(), n, bf, kOrder, c6f, workf);
+            for (int i = 0; i < n; ++i) {
+                CHECK(f5[i] == f6[i]);
+            }
+            for (int i = 0; i < kOrder; ++i) {
+                CHECK(c5f[i] == c6f[i]);
+            }
+
+            std::vector<float> d5 = in, d6 = in;
+            BlkDsp::fir(d5.data(), n, bd, kOrder, c5d);
+            BlkDsp::fir(d6.data(), n, bd, kOrder, c6d, workd);
+            for (int i = 0; i < n; ++i) {
+                CHECK(d5[i] == d6[i]);
+            }
+            for (int i = 0; i < kOrder; ++i) {
+                CHECK(c5d[i] == c6d[i]);
+            }
+        }
+        // Edge cases: size <= 0 or order <= 0 must be safe no-ops
+        float edge_buf[4] = {1.0f, 2.0f, 3.0f, 4.0f};
+        BlkDsp::fir(edge_buf, 0, bf, kOrder, c6f, workf);
+        BlkDsp::fir(edge_buf, -3, bf, kOrder, c6f, workf);
+        BlkDsp::fir(edge_buf, 4, bf, 0, c6f, workf);
+        BlkDsp::fir(edge_buf, 4, bf, -2, c6f, workf);
+        BlkDsp::fir(edge_buf, 0, bd, kOrder, c6d, workd);
+        BlkDsp::fir(edge_buf, 4, bd, 0, c6d, workd);
+        BlkDsp::fir(edge_buf, 0, bf, kOrder, c5f);
+        BlkDsp::fir(edge_buf, 4, bf, 0, c5f);
+        BlkDsp::fir(edge_buf, 0, bd, kOrder, c5d);
+        BlkDsp::fir(edge_buf, 4, bd, 0, c5d);
+        CHECK(edge_buf[0] == 1.0f && edge_buf[3] == 4.0f);
+    }
+
     // 6. Static biquad filter (1st-order lowpass expressed as biquad)
     std::vector<float> sig(128, 1.0f);
     double ba[3] = {1.0, -0.5, 0.0};

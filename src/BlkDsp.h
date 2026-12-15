@@ -299,6 +299,12 @@ static void fir(	float* d, int size,	float* b,	// static FIR filter
 					int order, float* c	);			// b[0] +...+ b[order]z^-order
 static void fir(	float* d, int size,	double* b,	// c[0..order-1]: continuation
 					int order, float* c	);			// data (init:0)
+static void fir(	float* d, int size,	float* b,	// real-time-safe FIR filter
+					int order, float* c,			// with caller-supplied scratch
+					float* work	);					// buffer work[0..order-1]
+static void fir(	float* d, int size,	double* b,	//
+					int order, float* c,			//
+					float* work	);					//
 static void iir(	float* d,						// static all-pole IIR filter
 					int size,						// 1/(1 + a[1]z^-1 + ... +
 					double* a,						// a[order]z^-order)
