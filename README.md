@@ -12,8 +12,7 @@ The library provides ~380 routines optimized for real-time audio and measurement
 ## Repository Structure
 
 - `src/` — Core C++ library headers and implementation files (`namespace icstdsp`).
-- `docs/` — Doxygen configuration (`docs/Doxyfile`) and library overview (`docs/overview.md`).
-- `doc/` — Class diagram (`doc/ICST_DSP_ClassDiagram.png`).
+- `docs/` — Doxygen configuration (`docs/Doxyfile`) and library overview (`docs/overview.md`), published to [GitHub Pages](https://zhdk-icst.github.io/icst-dsplib/).
 - `examples/basic/` — Minimal standalone C++ example (`main.cpp`).
 - `examples/max-pd-flext/` — Legacy Max/MSP and Pure Data externals written with `flext`, along with example patches in `patches/` (`.pd`, `.maxpat`, and legacy Max 4 `.mxb`).
 

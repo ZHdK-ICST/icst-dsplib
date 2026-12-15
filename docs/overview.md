@@ -64,5 +64,5 @@ IEEE 754 single-precision numbers with `0 < |x| < ~1e-38` are denormal and can s
 | `Neuro.h`, `Neuro.cpp` | `Neurons`, `Axons`, `Kohonen`, `PCA` | Feedforward/recurrent neural networks, SOM/VQ/k-means, PCA, FastICA | `BlkDsp`, `SpecMath` |
 | `AudioFile.h`, `AudioFile.cpp` | `AudioFile` | WAVE, AIFF/AIFFC, and RAW audio file I/O with thread-safe buffer locking | — |
 | `fftooura.h`, `fftoouraf.cpp`, `fftoourad.cpp` | Internal FFT routines | Ooura FFT backend (Takuya Ooura) | — |
-| `MathDefs.h`, `CritSect.h` | Internal helpers | Math constants/macros and platform critical section wrapper | — |
-| `Chart.h`, `Chart.cpp` *(Windows/MFC only)* | `Chart` | Legacy MFC 2D plotting (excluded from cross-platform builds and Doxygen) | — |
+| `MathDefs.h`, `CritSect.h` | `CriticalSection`, internal macros | Math constants/macros and platform critical section wrapper | — |
+| `Chart.h`, `Chart.cpp` *(Windows/MFC only)* | `Chart` (inherits `CWnd`) | Legacy MFC 2D plotting (excluded from cross-platform builds and Doxygen) | — |
