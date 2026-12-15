@@ -1107,7 +1107,7 @@ void SpecMath::chebypoly(double* c, int d)
 	int i,j; double x;
 	if (d == 0) {c[0]=1.0; return;}
 	c[1]=1.0; c[0]=0; 
-	double* temp; temp = new double[d+1];
+	double* temp = new double[d+1]();
 	temp[1]=0; temp[0]=1.0; 
 	for (i=2; i<=d; i++) {
 		c[i] = 2.0*c[i-1];
