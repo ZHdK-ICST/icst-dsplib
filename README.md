@@ -54,6 +54,7 @@ target_link_libraries(your_target PRIVATE icst::dsp)
 - **Static vs. dynamic libraries:** On Windows/MSVC, only static library builds (`.lib`) are supported because explicit DLL symbol exports are not defined. On macOS and Linux, both static and dynamic builds are supported.
 - **Windows `min`/`max` macro conflict:** Include `icst-dsplib` headers (`src/Common.h` defines `NOMINMAX`) *before* Windows, Max SDK, or `flext` headers to avoid collisions with `BlkDsp::min()`/`BlkDsp::max()`.
 - **Real-time safety:** `BlkDsp::fir()` dynamically allocates and frees temporary buffers on each call and is therefore not real-time safe in an audio callback as-is.
+- **Multithreading on weak memory-ordering architectures (e.g., ARM64 / Apple Silicon):** The `volatile`-based lock-free synchronization in `AudioFile` and `AudioSynth` assumes x86/AMD64 memory ordering and does not guarantee thread safety across threads on ARM64; use single-threaded access or external synchronization (`std::mutex` / `std::atomic`).
 - **Known discrepancies with `doc/Manual - DSP Library.htm`:**
   - The manual states that `cpx` is defined in `SpecMath.h`, whereas it is actually defined in `src/Common.h`.
   - Source comments in `v1.2.1` clarify `Static all-pole IIR filter` (`BlkDsp::iir`, `AudioAnalysis::lpdsynth`/`lplsynth`) and `Time-varying (auto-evolving) 1st order section` (`BlkDsp::viir1`), while the original HTML manual retains the v1.2.0 wording.
