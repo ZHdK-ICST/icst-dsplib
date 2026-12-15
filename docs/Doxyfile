@@ -28,7 +28,7 @@ WARN_IF_DOC_ERROR      = YES
 #---------------------------------------------------------------------------
 # Configuration options related to the input files
 #---------------------------------------------------------------------------
-INPUT                  = README.md src
+INPUT                  = README.md docs/overview.md src
 FILE_PATTERNS          = *.h *.cpp *.md
 RECURSIVE              = NO
 EXCLUDE                = src/Chart.h src/Chart.cpp

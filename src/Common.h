@@ -1,9 +1,14 @@
-// common.h : standard includes, use this header to create a precompiled
-// header file if desired
-//
-// This code is part of the ICST DSP Library version 1.2. It is released
-// under the 2-clause BSD license. Copyright (c) 2008-2010, Zurich
-// University of the Arts, Beat Frei. All rights reserved.
+/**
+ * @file Common.h
+ * @brief Standard includes, platform macros, and shared data types for the ICST DSP Library.
+ *
+ * Always include this header before any other ICST DSP Library header (and before
+ * Windows, Max SDK, or flext headers on Windows). May also be used as a precompiled header.
+ *
+ * This code is part of the ICST DSP Library version 1.2. It is released
+ * under the 2-clause BSD license. Copyright (c) 2008-2010, Zurich
+ * University of the Arts, Beat Frei. All rights reserved.
+ */
 
 #ifndef _ICST_DSPLIB_COMMON_INCLUDED
 #define _ICST_DSPLIB_COMMON_INCLUDED
@@ -32,7 +37,10 @@
 	#endif
 #endif
 
-// global macros that must be provided to the outside
+/**
+ * @def ICSTDSP_SSEALIGN
+ * @brief Declares 16-byte alignment for SSE2-optimized arrays (empty when @c ICSTLIB_NO_SSEOPT is defined).
+ */
 #ifdef ICSTLIB_NO_SSEOPT
 	#define ICSTDSP_SSEALIGN
 #else
@@ -43,11 +51,19 @@
 	#endif
 #endif
 
-// library specific data types that must be provided to the outside
+/** @brief Root namespace for all ICST DSP Library classes, types, and constants. */
 namespace icstdsp {		// begin library specific namespace
 
-class cpx {public: float re; float im;};
+/** @brief Single-precision complex number. */
+class cpx {
+public:
+	float re; ///< Real part.
+	float im; ///< Imaginary part.
+};
 
+/** @typedef icstdsp_int64
+ *  @brief Portable 64-bit signed integer type.
+ */
 #if (defined(_MSC_VER) || defined(__BORLANDC__))		
 	typedef __int64 icstdsp_int64;
 #else
