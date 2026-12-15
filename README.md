@@ -1,15 +1,19 @@
 # ICST DSP Library (`icst-dsplib`)
 
 [![CI](https://github.com/ZHdK-ICST/icst-dsplib/actions/workflows/ci.yml/badge.svg)](https://github.com/ZHdK-ICST/icst-dsplib/actions/workflows/ci.yml)
+[![Docs](https://github.com/ZHdK-ICST/icst-dsplib/actions/workflows/docs.yml/badge.svg)](https://zhdk-icst.github.io/icst-dsplib/)
 
 C++ digital signal processing library originally developed by **Beat Frei** at the **Institute for Computer Music and Sound Technology (ICST)**, Zurich University of the Arts (ZHdK), with subsequent maintenance and examples by **Stefano Papetti**.
 
 The library provides ~380 routines optimized for real-time audio and measurement applications (with optional SSE2 intrinsics) across general block signal processing, specialized math, audio analysis, audio synthesis, neural networks, audio file I/O, and Windows-only 2D visualization (`Chart`).
 
+**API Documentation:** [https://zhdk-icst.github.io/icst-dsplib/](https://zhdk-icst.github.io/icst-dsplib/) (generated from header docstrings and `docs/overview.md` via `docs/Doxyfile`).
+
 ## Repository Structure
 
 - `src/` — Core C++ library headers and implementation files (`namespace icstdsp`).
-- `doc/` — Original HTML manual (`Manual - DSP Library.htm`) and class diagram (`ICST_DSP_ClassDiagram.png`).
+- `docs/` — Doxygen configuration (`docs/Doxyfile`) and library overview (`docs/overview.md`).
+- `doc/` — Class diagram (`doc/ICST_DSP_ClassDiagram.png`).
 - `examples/basic/` — Minimal standalone C++ example (`main.cpp`).
 - `examples/max-pd-flext/` — Legacy Max/MSP and Pure Data externals written with `flext`, along with example patches in `patches/` (`.pd`, `.maxpat`, and legacy Max 4 `.mxb`).
 
@@ -62,9 +66,6 @@ target_link_libraries(your_target PRIVATE icst::dsp)
 - **Windows `min`/`max` macro conflict:** Include `icst-dsplib` headers (`src/Common.h` defines `NOMINMAX`) *before* Windows, Max SDK, or `flext` headers to avoid collisions with `BlkDsp::min()`/`BlkDsp::max()`.
 - **Real-time safety:** The 5-parameter `BlkDsp::fir()` overloads dynamically allocate and free a temporary buffer on each call; use the 6-parameter `BlkDsp::fir(..., float* work)` overloads with a caller-supplied scratch buffer (`work[0..order-1]`) for real-time audio callbacks.
 - **Multithreading and copyability:** Single-producer/single-consumer synchronization in `AudioFile` and `AudioSynth` (`WaveOsc`, `Envelope`, `FMOsc`, `VAOsc`, `RawSawOsc`) uses C++11 `std::atomic` (safe on ARM64 and other weak memory-ordering architectures); arbitrary concurrent multi-writer access still requires external synchronization (e.g., `std::mutex`). Note that `AudioFile` and these `AudioSynth` classes are non-copyable.
-- **Known discrepancies with `doc/Manual - DSP Library.htm`:**
-  - The manual states that `cpx` is defined in `SpecMath.h`, whereas it is actually defined in `src/Common.h`.
-  - Source comments in `v1.2.1` clarify `Static all-pole IIR filter` (`BlkDsp::iir`, `AudioAnalysis::lpdsynth`/`lplsynth`) and `Time-varying (auto-evolving) 1st order section` (`BlkDsp::viir1`), while the original HTML manual retains the v1.2.0 wording.
 
 ## Notes on Legacy Examples
 
