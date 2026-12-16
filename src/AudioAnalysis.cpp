@@ -85,10 +85,12 @@ void AudioAnalysis::spec(float* d, float* freq, float* amp, float* time,
 				pm1 = logf(pm1 + FLT_MIN);
 				p = logf(p + FLT_MIN);
 				pp1 = logf(pp1 + FLT_MIN);
-				x = 0.25f*(pp1-pm1)/(p - 0.5f*(pp1+pm1));
+				float denom = p - 0.5f*(pp1+pm1);
+				x = (denom > FLT_MIN) ? (0.25f*(pp1-pm1)/denom) : 0.0f;
 				x *= x;						
 				x = 1.0f+(aic[0]+(aic[1]+(aic[2]+aic[3]*x)*x)*x)*x;
 				amp[i] = 2.0f*x*y;
+				amp[i+1] = 0.0f;
 				i+=2; j+=4;							// next bin can't be a peak
 			}
 			else {amp[i]=0; i++; j+=2;}				// no peak
@@ -107,6 +109,7 @@ void AudioAnalysis::spec(float* d, float* freq, float* amp, float* time,
 				x *= x;								
 				x = 1.0f+(aic[0]+(aic[1]+(aic[2]+aic[3]*x)*x)*x)*x;
 				amp[i] = 2.0f*x*sqrtf(p);
+				amp[i+1] = 0.0f;
 				i+=2; j+=4;							// next bin can't be a peak
 			}
 			else {amp[i]=0; i++; j+=2;}				// no peak
@@ -120,9 +123,14 @@ void AudioAnalysis::spec(float* d, float* freq, float* amp, float* time,
 // output:	dw[size+1], rw[size+1], aic[4]					
 void AudioAnalysis::prespec(float* w, float* dw, float* rw, float* aic, int size)
 {
+	if (size <= 0) {
+		aic[0] = aic[1] = aic[2] = aic[3] = 0.0f;
+		return;
+	}
+
 	// scale window
 	float x = BlkDsp::sum(w,size);
-	BlkDsp::mul(w,1.0f/x,size+1);
+	if (fabsf(x) > FLT_MIN) {BlkDsp::mul(w,1.0f/x,size+1);}
 	
 	// calculate scaled first derivative of w
 	BlkDsp::copy(dw,w,size+1);
@@ -134,6 +142,11 @@ void AudioAnalysis::prespec(float* w, float* dw, float* rw, float* aic, int size
 	BlkDsp::linear(rw,size+1,-0.5f,0.5f);
 	BlkDsp::mul(rw,w,size);
 
+	if (size < 16) {
+		aic[0] = aic[1] = aic[2] = aic[3] = 0.0f;
+		return;
+	}
+
 	// calculate interpolation polynomial for amplitude reassignment
 	float tw[1024]; float u[129]; double c[9];
 	BlkDsp::set(tw,0,1024);
@@ -144,9 +157,23 @@ void AudioAnalysis::prespec(float* w, float* dw, float* rw, float* aic, int size
 	BlkDsp::reverse(tw,65);
 	BlkDsp::copy(u,tw,64);
 	x=u[64];
-	for (int i=0; i<129; i++) {u[i] = x/u[i];}
+	if (x <= FLT_MIN) {
+		aic[0] = aic[1] = aic[2] = aic[3] = 0.0f;
+		return;
+	}
+	for (int i=0; i<129; i++) {
+		if (u[i] <= FLT_MIN) {
+			aic[0] = aic[1] = aic[2] = aic[3] = 0.0f;
+			return;
+		}
+		u[i] = x/u[i];
+	}
 	SpecMath::chebyapprox(c,8,u,129);
 	SpecMath::chebytops(c,8);
+	if (fabs(c[0]) <= static_cast<double>(FLT_MIN)) {
+		aic[0] = aic[1] = aic[2] = aic[3] = 0.0f;
+		return;
+	}
 	aic[0]=static_cast<float>(c[2]/c[0]);
 	aic[1]=static_cast<float>(c[4]/c[0]);
 	aic[2]=static_cast<float>(c[6]/c[0]);
@@ -568,7 +595,7 @@ bool AudioAnalysis::lpctolsf(float* f, double* a, int order, int grid)
 // output:	data d[0..size-1], c[0..2*order] for next call with continuous data
 int AudioAnalysis::lpssynth_worksize(int order)
 {
-	return (order >= 2) ? (6 * order) : 0;
+	return (order >= 2) ? (4 * order) : 0;
 }
 
 void AudioAnalysis::lpssynth(float* d, float* f, double* c, int size, int order,
@@ -618,8 +645,8 @@ void AudioAnalysis::lpssynth(float* d, float* fstart, float* fend, double* c,
 		double x,y,z,tmp;
 		for (i=0; i<order; i++) {work[i] = -2.0*cos(M_PI*(fend[i] + fstart[i]));}
 		for (k=0; k<size; k++) {
-			x = y = c[0]; z=0; j=0;
-			for (i=1; i < imax; i+=4) {
+			x = y = c[imax]; z=0; j=0;
+			for (i=0; i < imax; i+=4) {
 				tmp = c[i] + x*work[j]; c[i]=x;
 				z += tmp;
 				x += c[i+2]; c[i+2]=tmp;
@@ -630,7 +657,7 @@ void AudioAnalysis::lpssynth(float* d, float* fstart, float* fend, double* c,
 			}
 			z = static_cast<double>(d[k]) + z + x - y;
 			if (fabs(z) < static_cast<double>(ANTI_DENORMAL_FLOAT)) {z=0;}
-			c[0] = -0.5*z; d[k] = static_cast<float>(z);
+			c[imax] = -0.5*z; d[k] = static_cast<float>(z);
 		}
 		return;
 	}
@@ -684,7 +711,6 @@ void AudioAnalysis::lpssynth(float* d, float* fstart, float* fend, double* c,
 	double* ai = work + order;
 	double* wr = work + 2*order;
 	double* wi = work + 3*order;
-	double* cl = work + 4*order;
 	__m128d xy,z12,r0,r1,r2,r3,r4;
 	
 	// calculate filter coefficients and increments
@@ -731,7 +757,6 @@ void AudioAnalysis::lpssynth(float* d, float* fstart, float* fend, double* c,
 		if (fabs(tmp) < static_cast<double>(ANTI_DENORMAL_FLOAT)) {tmp=0;}
 		c[imax] = -0.5*tmp; d[k] = static_cast<float>(tmp);
 	}
-	(void)cl;
 
 #endif
 }
@@ -761,7 +786,8 @@ void AudioAnalysis::nlms(float* e, float* x, float* y, float* h, float* c,
 					int size, int order, float mu)
 {
 	int i,j,k,contsize; float err,muerr; double temp;
-	double rms = static_cast<double>(ANTI_DENORMAL_FLOAT*ANTI_DENORMAL_FLOAT);
+	const double eps = static_cast<double>(ANTI_DENORMAL_FLOAT)*static_cast<double>(ANTI_DENORMAL_FLOAT);
+	double rms = 0.0;
 	for (i=0; i<order; i++) {
 		temp = static_cast<double>(c[i]); rms += (temp*temp);}
 	if (size >= order) {contsize=order;} else {contsize=size;}
@@ -772,7 +798,7 @@ void AudioAnalysis::nlms(float* e, float* x, float* y, float* h, float* c,
 		k = order-i; for (j=0; j<=i; j++) {err -= (h[k]*x[j]); k++;}
 		e[i] = err;
 		temp = static_cast<double>(x[i]); rms += (temp*temp);
-		muerr = mu*err/static_cast<float>(rms);
+		muerr = static_cast<float>(static_cast<double>(mu)*static_cast<double>(err)/(__max(rms, 0.0) + eps));
 		temp = static_cast<double>(c[i]); rms -= (temp*temp);
 		for (j=0; j<(order-i); j++) {h[j] += (muerr*c[i+j]);}
 		k = order-i; for (j=0; j<=i; j++) {h[k] += (muerr*x[j]); k++;}
@@ -783,7 +809,7 @@ void AudioAnalysis::nlms(float* e, float* x, float* y, float* h, float* c,
 		k = i-order; for (j=0; j<=order; j++) {err -= (h[j]*x[k]); k++;}
 		e[i] = err;
 		temp = static_cast<double>(x[i]); rms += (temp*temp);
-		muerr = mu*err/static_cast<float>(rms);
+		muerr = static_cast<float>(static_cast<double>(mu)*static_cast<double>(err)/(__max(rms, 0.0) + eps));
 		k = i-order;
 		temp = static_cast<double>(x[k]); rms -= (temp*temp);
 		for (j=0; j<=order; j++) {h[j] += (muerr*x[k]); k++;}
@@ -809,9 +835,8 @@ void AudioAnalysis::costas(float* d, float* r, int size, float tbw, float dbw,
 {
 	int i,j; float a,b,g,xr,xi,wr,wi,fr,fi,ar,ai,br,bi,err,tmp;
 
-	// anti-denormal mechanics, thread-safe in practice as occasionally
-	// overwriting z by another call is harmless and write to int is atomic
-	static unsigned int z = 1;
+	// anti-denormal RNG, per-thread state
+	thread_local unsigned int z = 1;
 	union {float ftmp; unsigned int uitmp;};
 	z = 663608941*z;
 	uitmp = (z >> 9) | 0x40000000;
@@ -871,6 +896,7 @@ void AudioAnalysis::costas(float* d, float* r, int size, float tbw, float dbw,
 void AudioAnalysis::envelope(float* d, float* r, float &c, int size, 
 							 float atime, float rtime, int type)
 {
+	if (size <= 0) {return;}
 	int i;
 	atime = 1.0f/__max(1.0f,atime);				// practical approximation
 	rtime = 1.0f/__max(1.0f,rtime);				// of 1-exp(-1/time)
@@ -935,7 +961,7 @@ void AudioAnalysis::envelope(float* d, float* r, float &c, int size,
 		_mm_store_ss(r+i , cc);
 	}
 	c = r[size-1];
-	if (type >= 2) {BlkDsp::fsqrt(r, size);}
+	if (type != 0 && type != 1) {BlkDsp::fsqrt(r, size);}
 #endif
 }
 
@@ -1004,7 +1030,8 @@ cpx AudioAnalysis::fundamental(float* d, int size, int type, float* work)
 		while (i < (hsize - 1)) {		
 			if ((r[i] > 0) && (r[i]>r[i-1]) && (r[i]>=r[i+1])) {
 				temp = 0.25f*(r[i+1]-r[i-1]);
-				temp = r[i] - temp*temp/(0.5f*(r[i+1]+r[i-1]) - r[i]);
+				float denom = 0.5f*(r[i+1]+r[i-1]) - r[i];
+				temp = (fabsf(denom) > FLT_MIN) ? (r[i] - temp*temp/denom) : r[i];
 				n = n1[i] + n2[i];
 				if ((rmax*n) < (temp*nmax)) {imax=i; rmax=temp; nmax=n;}
 				i+=2;
@@ -1017,7 +1044,8 @@ cpx AudioAnalysis::fundamental(float* d, int size, int type, float* work)
 		while (i < (hsize - 1)) {
 			if ((r[i] > 0) && (r[i]>r[i-1]) && (r[i]>=r[i+1])) {
 				temp = 0.25f*(r[i+1]-r[i-1]);
-				temp = r[i] - temp*temp/(0.5f*(r[i+1]+r[i-1]) - r[i]);
+				float denom = 0.5f*(r[i+1]+r[i-1]) - r[i];
+				temp = (fabsf(denom) > FLT_MIN) ? (r[i] - temp*temp/denom) : r[i];
 				n = n1[i]*n2[i]; temp *= temp;
 				if ((rmax*n) < (temp*nmax)) {imax=i; rmax=temp; nmax=n;}
 				i+=2;
@@ -1030,7 +1058,8 @@ cpx AudioAnalysis::fundamental(float* d, int size, int type, float* work)
 		while (i < (hsize - 1)) {
 			if ((r[i] > 0) && (r[i]>r[i-1]) && (r[i]>=r[i+1])) {
 				temp = 0.25f*(r[i+1]-r[i-1]);
-				temp = r[i] - temp*temp/(0.5f*(r[i+1]+r[i-1]) - r[i]);
+				float denom = 0.5f*(r[i+1]+r[i-1]) - r[i];
+				temp = (fabsf(denom) > FLT_MIN) ? (r[i] - temp*temp/denom) : r[i];
 				n = n1[i]*n2[i]; temp *= temp;
 				if ((rmax*n) < (temp*nmax)) {
 					imax=i; rmax=temp; nmax=n;
@@ -1046,7 +1075,8 @@ cpx AudioAnalysis::fundamental(float* d, int size, int type, float* work)
 		while (i < bslim) {
 			if ((r[i] > 0) && (r[i]>r[i-1]) && (r[i]>=r[i+1])) {
 				temp = 0.25f*(r[i+1]-r[i-1]);
-				temp = r[i] - temp*temp/(0.5f*(r[i+1]+r[i-1]) - r[i]);
+				float denom = 0.5f*(r[i+1]+r[i-1]) - r[i];
+				temp = (fabsf(denom) > FLT_MIN) ? (r[i] - temp*temp/denom) : r[i];
 				bias -= bdec; temp *= bias; temp *= temp; n = n1[i]*n2[i];
 				if ((rmax*n) < (temp*nmax)) {imax=i; rmax=temp; nmax=n;}
 				i+=2;
@@ -1071,7 +1101,8 @@ cpx AudioAnalysis::fundamental(float* d, int size, int type, float* work)
 		while (i < yinlim) {
 			if ((n1[i]<n1[i-1]) && (n1[i]<=n1[i+1])) {
 				temp = 0.25f*(n1[i+1]-n1[i-1]);
-				temp = n1[i] - temp*temp/(0.5f*(n1[i+1]+n1[i-1]) - n1[i]);
+				float denom = 0.5f*(n1[i+1]+n1[i-1]) - n1[i];
+				temp = (fabsf(denom) > FLT_MIN) ? (n1[i] - temp*temp/denom) : n1[i];
 				if (nmax > temp) {
 					imax=i; nmax=temp;
 					if (nmax < 0.1f) {yinlim = __min(yinlim,1+imax+imax/5);}
@@ -1080,7 +1111,7 @@ cpx AudioAnalysis::fundamental(float* d, int size, int type, float* work)
 			}								
 			else {i++;}
 		}
-		if (imax >= (hsize - 1)) {return res;}
+		if (nmax >= 1.0f || imax <= 1 || imax >= (hsize - 1)) {return res;}
 	}
 
 	// obtain fundamental frequency and tonality measure by parabolic
@@ -1378,15 +1409,15 @@ void AudioAnalysis::mqtracks(int* trkidx, int* trklink, int& tracks,
 							 int* work)
 {
 	if (size < 2) {tracks = 0; return;}
-	int i,j,k,m,lo,hi,best,second, hsize = size>>1;
+	int i,j,k,lo,hi,best,second, hsize = size>>1;
 	float f,fnexthigher,fsize,diff,temp;
 	int* ttrk = work;
 	float* tamp; tamp = c + hsize + 1;
 	BlkDsp::copy(tamp,amp,hsize);
 
 	// update tracks
-	tracks = __min(tracks,hsize);
-	c[hsize] = -1.0f;
+	tracks = __max(0, __min(tracks,hsize));
+	c[tracks] = -1.0f;
 	for (i=0; i<tracks; i++) {
 
 		// frequencies of current and next higher track
@@ -1419,24 +1450,23 @@ void AudioAnalysis::mqtracks(int* trkidx, int* trklink, int& tracks,
 			if (second < 0) {ttrk[i] = -1;}
 			else {ttrk[i]=second; tamp[second]=0;}
 		}
-		trklink[i] = i;
 	}
 
 	// assign remaining peaks to new tracks while simultaneously sorting them
-	lo = hi = k = m = 0;
+	lo = hi = k = 0;
 	for (i=0; i<tracks; i++) {
 		if (ttrk[i] >= 0) {
 			hi = ttrk[i];
 			for (j=lo; j<hi; j++) {
-				if (tamp[j] > 0) {trkidx[k]=j; trklink[k]=-1; k++;}
+				if (tamp[j] > 0) {trkidx[k]=j; trklink[k]=-1; tamp[j]=0; k++;}
 			}
-			trkidx[k] = hi; trklink[k] = m;
-			k++; m++;
+			trkidx[k] = hi; trklink[k] = i;
+			k++;
 			lo = hi+1;
 		}
 	}
 	for (j=lo; j<hsize; j++) {
-		if (tamp[j] > 0) {trkidx[k]=j; trklink[k]=-1; k++;}
+		if (tamp[j] > 0) {trkidx[k]=j; trklink[k]=-1; tamp[j]=0; k++;}
 	}
 	for (i=0; i<k; i++) {c[i] = freq[trkidx[i]];}
 	

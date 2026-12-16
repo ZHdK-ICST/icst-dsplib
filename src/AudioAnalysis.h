@@ -347,7 +347,7 @@ static void lpssynth(float* d, float* fstart, float* fend, double* c,
 /**
  * @brief Returns the required `double` workspace length for the real-time-safe lpssynth() overloads.
  * @param[in] order Even predictor order.
- * @return Required number of `double` elements in @p work (`6 * order`, or `0` if `order < 2`).
+ * @return Required number of `double` elements in @p work (`4 * order`, or `0` if `order < 2`).
  * @note Covers both static and gliding lpssynth() overloads across scalar and SSE2 builds with no alignment constraints.
  */
 static int lpssynth_worksize(int order);
@@ -435,19 +435,6 @@ static void costas(float* d, float* r, int size, float tbw, float dbw,
  * @note Anti-denormal scheme imposes a lower limit of `1e-15` on output values.
  */
 static void envelope(float* d, float* r, float &c, int size, 
-					 float atime=200.0f, float rtime=2000.0f, int type=0);
-
-/**
- * @brief Legacy envelope follower variant (retained for backward compatibility; prefer envelope()).
- * @param[in]     d     Input audio signal `d[0..size-1]`.
- * @param[out]    r     Output envelope `r[0..size-1]`.
- * @param[in,out] c     Continuation state (initialize to `0` before the first call).
- * @param[in]     size  Number of samples.
- * @param[in]     atime Attack time constant in sampling intervals (default: `200.0f`).
- * @param[in]     rtime Release time constant in sampling intervals (default: `2000.0f`).
- * @param[in]     type  Detector type: `0` absolute value, `1` power, `2` RMS (default: `0`).
- */
-static void oldenvelope(float* d, float* r, float &c, int size, 
 					 float atime=200.0f, float rtime=2000.0f, int type=0);
 
 /**

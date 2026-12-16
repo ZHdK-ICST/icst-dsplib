@@ -1355,6 +1355,252 @@ void test_audiosynth_wave1() {
     std::printf("[PASS] AudioSynth Wave 1 regression tests\n");
 }
 
+void test_audioanalysis_wave1() {
+    constexpr float kSr = 44100.0f;
+
+    // 1. spec: stale amp[i + 1] on peaks (with and without freq) & log-parabolic denom guard
+    {
+        constexpr int kSpecN = 256;
+        constexpr int kHSize = kSpecN / 2;
+        std::vector<float> w(kSpecN + 1), dw(kSpecN + 1), rw(kSpecN + 1), temp(kSpecN);
+        float aic[4] = {};
+        BlkDsp::hann(w.data(), kSpecN + 1);
+        AudioAnalysis::prespec(w.data(), dw.data(), rw.data(), aic, kSpecN);
+
+        std::vector<float> orig(kSpecN);
+        for (int i = 0; i < kSpecN; ++i) {
+            orig[i] = std::sin(2.0f * kPi * 1000.0f * i / kSr);
+        }
+
+        for (bool use_freq : {true, false}) {
+            std::vector<float> d = orig;
+            std::vector<float> freq(kSpecN, 0.0f);
+            std::vector<float> amp(kSpecN, 99.0f);
+            AudioAnalysis::spec(d.data(), use_freq ? freq.data() : nullptr,
+                                amp.data(), nullptr, kSpecN,
+                                w.data(), dw.data(), rw.data(), temp.data(), aic);
+            int peak_count = 0;
+            for (int i = 1; i < kHSize - 1; ++i) {
+                if (amp[i] > 0.0f) {
+                    ++peak_count;
+                    CHECK(amp[i + 1] == 0.0f);
+                }
+            }
+            CHECK(peak_count >= 1);
+        }
+
+        // Subnormal-scale sine with freq == nullptr must yield finite amp
+        std::vector<float> tiny(kSpecN);
+        for (int i = 0; i < kSpecN; ++i) {
+            tiny[i] = 1e-22f * std::sin(2.0f * kPi * 1000.0f * i / kSr);
+        }
+        std::vector<float> tiny_amp(kSpecN, 99.0f);
+        AudioAnalysis::spec(tiny.data(), nullptr, tiny_amp.data(), nullptr, kSpecN,
+                            w.data(), dw.data(), rw.data(), temp.data(), aic);
+        CHECK(all_finite(tiny_amp));
+    }
+
+    // 2. prespec: size < 16 / zero-denominator guards prevent NaN in aic
+    {
+        for (int sz : {8, 32}) {
+            std::vector<float> w(sz + 1), dw(sz + 1), rw(sz + 1);
+            float aic[4] = {};
+            BlkDsp::hann(w.data(), sz + 1);
+            AudioAnalysis::prespec(w.data(), dw.data(), rw.data(), aic, sz);
+            for (int i = 0; i < 4; ++i) {
+                CHECK(std::isfinite(aic[i]));
+            }
+            CHECK(all_finite(w) && all_finite(dw) && all_finite(rw));
+        }
+
+        std::vector<float> zw(33, 0.0f), dw(33, 0.0f), rw(33, 0.0f);
+        float aic[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+        AudioAnalysis::prespec(zw.data(), dw.data(), rw.data(), aic, 32);
+        for (int i = 0; i < 4; ++i) {
+            CHECK(std::isfinite(aic[i]));
+        }
+
+        std::vector<float> impw(33, 0.0f);
+        impw[16] = 1.0f;
+        AudioAnalysis::prespec(impw.data(), dw.data(), rw.data(), aic, 32);
+        for (int i = 0; i < 4; ++i) {
+            CHECK(std::isfinite(aic[i]));
+        }
+    }
+
+    // 3. nlms: anti-denormal epsilon kept in denominator across zero-input tail
+    {
+        constexpr int kN = 64;
+        constexpr int kOrd = 4;
+        std::vector<float> x(kN, 0.0f), y(kN, 1.0f), e(kN, 0.0f);
+        for (int i = 0; i < 16; ++i) {
+            x[i] = 10.0f;
+        }
+        std::vector<float> h(kOrd + 1, 0.0f), c(kOrd, 0.0f);
+        AudioAnalysis::nlms(e.data(), x.data(), y.data(), h.data(), c.data(), kN, kOrd, 0.5f);
+        CHECK(all_finite(e));
+        CHECK(all_finite(h));
+    }
+
+    // 4. mqtracks: c[tracks] = -1.0f sentinel, trklink[k] = i, tamp[j] = 0 on crossings
+    {
+        constexpr int kSpecN = 128;
+        constexpr int kHSize = kSpecN / 2;
+        std::vector<int> idx(kHSize, 0), link(kHSize, 0);
+
+        // 4a. Stale c[tracks] sentinel test
+        {
+            std::vector<float> c(kSpecN + 1, 0.0f);
+            std::vector<float> freq(kSpecN, 0.0f), amp(kSpecN, 0.0f);
+            int trk = 0;
+            // Frame 1: 2 close peaks at bins 10 and 11
+            freq[10] = 10.0f / 128.0f; amp[10] = 0.8f;
+            freq[11] = 0.080f;         amp[11] = 0.7f;
+            AudioAnalysis::mqtracks(idx.data(), link.data(), trk, freq.data(), amp.data(), c.data(), kSpecN);
+            CHECK(trk == 2);
+
+            // Frame 2: only bin 10 survives
+            std::fill(amp.begin(), amp.end(), 0.0f);
+            freq[10] = 10.0f / 128.0f; amp[10] = 0.8f;
+            AudioAnalysis::mqtracks(idx.data(), link.data(), trk, freq.data(), amp.data(), c.data(), kSpecN);
+            CHECK(trk == 1 && idx[0] == 10);
+
+            // Frame 3: bin 10 shifts to 0.0795 (closer to stale c[1]=0.080 than c[0]=0.078125)
+            freq[10] = 0.0795f; amp[10] = 0.8f;
+            AudioAnalysis::mqtracks(idx.data(), link.data(), trk, freq.data(), amp.data(), c.data(), kSpecN);
+            CHECK(trk == 1 && idx[0] == 10 && link[0] == 0);
+        }
+
+        // 4b. trklink[k] = i (previous track index, not compacted survival counter)
+        {
+            std::vector<float> c(kSpecN + 1, 0.0f);
+            std::vector<float> freq(kSpecN, 0.0f), amp(kSpecN, 0.0f);
+            int trk = 0;
+            freq[10] = 10.0f / 128.0f; amp[10] = 0.8f;
+            freq[25] = 25.0f / 128.0f; amp[25] = 0.8f;
+            AudioAnalysis::mqtracks(idx.data(), link.data(), trk, freq.data(), amp.data(), c.data(), kSpecN);
+            CHECK(trk == 2);
+
+            amp[10] = 0.0f; // drop track 0
+            AudioAnalysis::mqtracks(idx.data(), link.data(), trk, freq.data(), amp.data(), c.data(), kSpecN);
+            CHECK(trk == 1 && idx[0] == 25 && link[0] == 1);
+        }
+
+        // 4c. Crossing duplicate prevention (zero tamp[j] on newly born tracks)
+        {
+            std::vector<float> c(kSpecN + 1, 0.0f);
+            std::vector<float> freq(kSpecN, 0.0f), amp(kSpecN, 0.0f);
+            int trk = 0;
+            freq[40] = 40.0f / 128.0f; amp[40] = 0.8f;
+            freq[41] = 41.0f / 128.0f; amp[41] = 0.8f;
+            AudioAnalysis::mqtracks(idx.data(), link.data(), trk, freq.data(), amp.data(), c.data(), kSpecN);
+            CHECK(trk == 2);
+
+            std::fill(freq.begin(), freq.end(), 0.0f);
+            std::fill(amp.begin(), amp.end(), 0.0f);
+            freq[39] = 41.0f / 128.0f; amp[39] = 0.8f; // track 1 moves down to 39
+            freq[40] = 0.10f;          amp[40] = 0.5f; // new track at 40
+            freq[42] = 40.0f / 128.0f; amp[42] = 0.8f; // track 0 moves up to 42
+            AudioAnalysis::mqtracks(idx.data(), link.data(), trk, freq.data(), amp.data(), c.data(), kSpecN);
+            CHECK(trk == 3);
+            for (int a_i = 0; a_i < trk; ++a_i) {
+                for (int b_i = a_i + 1; b_i < trk; ++b_i) {
+                    CHECK(idx[a_i] != idx[b_i]);
+                }
+            }
+        }
+    }
+
+    // 5. lpssynth (gliding): size < 2 continuation layout & worksize == 4 * order
+    {
+        constexpr int kOrd = 4;
+        CHECK(AudioAnalysis::lpssynth_worksize(kOrd) == 4 * kOrd);
+        float lsf[kOrd] = {0.08f, 0.16f, 0.28f, 0.40f};
+        std::vector<float> sig(16);
+        for (int i = 0; i < 16; ++i) {
+            sig[i] = 0.1f * std::sin(0.3f * i);
+        }
+
+        std::vector<float> out_ref = sig, out_split = sig, out_one = sig;
+        std::vector<double> c_ref(2 * kOrd + 1, 0.0), c_split(2 * kOrd + 1, 0.0), c_one(2 * kOrd + 1, 0.0);
+        std::vector<double> work(AudioAnalysis::lpssynth_worksize(kOrd), 0.0);
+
+        AudioAnalysis::lpssynth(out_ref.data(), lsf, lsf, c_ref.data(), 16, kOrd, work.data());
+
+        AudioAnalysis::lpssynth(out_split.data(), lsf, lsf, c_split.data(), 8, kOrd, work.data());
+        AudioAnalysis::lpssynth(out_split.data() + 8, lsf, lsf, c_split.data(), 1, kOrd, work.data());
+        AudioAnalysis::lpssynth(out_split.data() + 9, lsf, lsf, c_split.data(), 7, kOrd, work.data());
+
+        for (int i = 0; i < 16; ++i) {
+            AudioAnalysis::lpssynth(out_one.data() + i, lsf, lsf, c_one.data(), 1, kOrd, work.data());
+        }
+
+        for (int i = 0; i < 16; ++i) {
+            CHECK(std::fabs(out_ref[i] - out_split[i]) < 1e-5f);
+            CHECK(std::fabs(out_ref[i] - out_one[i]) < 1e-5f);
+        }
+        for (int i = 0; i <= 2 * kOrd; ++i) {
+            CHECK(std::fabs(c_ref[i] - c_split[i]) < 1e-5);
+            CHECK(std::fabs(c_ref[i] - c_one[i]) < 1e-5);
+        }
+    }
+
+    // 6. fundamental: YIN non-periodic impulse returns {0, 0} & parabolic denom guard
+    {
+        for (int pos : {0, 128}) {
+            std::vector<float> imp(256, 0.0f);
+            imp[pos] = 1.0f;
+            for (int type = 0; type <= 3; ++type) {
+                cpx r = AudioAnalysis::fundamental(imp.data(), 256, type);
+                CHECK(std::isfinite(r.re) && std::isfinite(r.im));
+                if (type == 3) {
+                    CHECK(r.re == 0.0f && r.im == 0.0f);
+                }
+            }
+        }
+    }
+
+    // 7. envelope: size <= 0 guard & type != 0 && type != 1 parity
+    {
+        float c_env = 0.25f;
+        AudioAnalysis::envelope(nullptr, nullptr, c_env, 0);
+        AudioAnalysis::envelope(nullptr, nullptr, c_env, -4);
+        CHECK(c_env == 0.25f);
+
+        std::vector<float> s(64);
+        for (int i = 0; i < 64; ++i) {
+            s[i] = std::sin(2.0f * kPi * 440.0f * i / kSr);
+        }
+        std::vector<float> r_neg(64, 0.0f), r_rms(64, 0.0f);
+        float c1 = 0.0f, c2 = 0.0f;
+        AudioAnalysis::envelope(s.data(), r_neg.data(), c1, 64, 10.0f, 100.0f, -1);
+        AudioAnalysis::envelope(s.data(), r_rms.data(), c2, 64, 10.0f, 100.0f, 2);
+        for (int i = 0; i < 64; ++i) {
+            CHECK(std::fabs(r_neg[i] - r_rms[i]) < 1e-6f);
+        }
+    }
+
+    // 8. costas: concurrent execution across threads (thread_local RNG)
+    {
+        auto worker = [&]() {
+            std::vector<float> in(256), out(512, 0.0f);
+            for (int iter = 0; iter < 50; ++iter) {
+                for (int i = 0; i < 256; ++i) {
+                    in[i] = std::cos(2.0f * kPi * 1000.0f * i / kSr);
+                }
+                float f = 1000.0f / kSr, p = 0.0f, c[2] = {};
+                AudioAnalysis::costas(in.data(), out.data(), 256, 0.005f, 0.02f, f, p, c);
+                CHECK(all_finite(out));
+            }
+        };
+        std::thread t1(worker), t2(worker);
+        t1.join();
+        t2.join();
+    }
+
+    std::printf("[PASS] AudioAnalysis Wave 1 regression tests\n");
+}
+
 } // namespace
 
 int main() {
@@ -1363,6 +1609,7 @@ int main() {
     test_audiosynth();
     test_audiosynth_wave1();
     test_audioanalysis();
+    test_audioanalysis_wave1();
     test_audioanalysis_rt_overloads();
     test_degenerate_inputs();
     test_audiofile();
