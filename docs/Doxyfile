@@ -5,7 +5,7 @@
 # Project related configuration options
 #---------------------------------------------------------------------------
 PROJECT_NAME           = "ICST DSP Library"
-PROJECT_BRIEF          = "Real-time C++ digital signal processing library"
+PROJECT_BRIEF          = "Permissive, zero-dependency C++11 library for spectral modeling, LPC/LSF resynthesis, pitch analysis, and compact real-time synthesis"
 OUTPUT_DIRECTORY       = docs
 CREATE_SUBDIRS         = NO
 MARKDOWN_SUPPORT       = YES

@@ -3,11 +3,17 @@
 [![CI](https://github.com/ZHdK-ICST/icst-dsplib/actions/workflows/ci.yml/badge.svg)](https://github.com/ZHdK-ICST/icst-dsplib/actions/workflows/ci.yml)
 [![Docs](https://github.com/ZHdK-ICST/icst-dsplib/actions/workflows/docs.yml/badge.svg)](https://zhdk-icst.github.io/icst-dsplib/)
 
-C++ digital signal processing library originally developed by **Beat Frei** at the **Institute for Computer Music and Sound Technology (ICST)**, Zurich University of the Arts (ZHdK), with subsequent maintenance and examples by **Stefano Papetti**.
+A permissive (BSD 2-Clause), zero-dependency, compact (~344 KiB static) C++11 DSP library originally developed by **Beat Frei** at the **Institute for Computer Music and Sound Technology (ICST)**, Zurich University of the Arts (ZHdK), with subsequent maintenance and modernization by **Stefano Papetti**.
 
-The library provides ~380 routines optimized for real-time audio and measurement applications (with optional SSE2 intrinsics) across general block signal processing, specialized math, audio analysis, audio synthesis, neural networks, audio file I/O, and Windows-only 2D visualization (`Chart`).
+The library focuses on **real-time parametric audio analysis and resynthesis**—time-frequency reassigned spectra, McAulay–Quatieri sinusoidal tracking and cubic-phase resynthesis, gliding LPC/LSF lattice resynthesis, 4-estimator pitch/tonality tracking, NLMS adaptive filtering, and wideband Hilbert transforms—alongside compact virtual-analog/wavetable synthesis primitives, block-DSP utilities, audio file I/O, and Windows-only 2D visualization (`Chart`).
 
 **API Documentation:** [https://zhdk-icst.github.io/icst-dsplib/](https://zhdk-icst.github.io/icst-dsplib/) (generated from header docstrings and `docs/overview.md` via `docs/Doxyfile`).
+
+## Scope & Positioning
+
+- **Intended use:** Well suited as a self-contained, permissively licensed shared backend for Max, Pure Data, and SuperCollider externals, embedded/real-time audio tools, and DSP teaching.
+- **SIMD & FFT scope:** Not positioned as a modern AVX2/NEON general-purpose SIMD or arbitrary-size FFT library. Hand-written intrinsics target x86 SSE2 with scalar/auto-vectorized fallback on ARM64, and the embedded Ooura FFT is scalar power-of-two only.
+- **`Neuro` module:** Retained as classical/pedagogical code (feedforward/recurrent MLP, Kohonen SOM/VQ/k-means, PCA, FastICA) rather than a modern deep-learning framework.
 
 ## Repository Structure
 
