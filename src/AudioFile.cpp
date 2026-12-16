@@ -10,15 +10,18 @@
 #include "AudioFile.h"
 #include "MathDefs.h"
 #include <climits>
+#include <cstdint>
 
 #ifdef _WIN32	// Windows specific
 	#ifndef ICSTLIB_ENABLE_MFC
 		#include <windows.h>
 	#endif
 	#define ICSTDSP_RELINQUISH_TIME_SLICE Sleep(0)
+	#define ICSTDSP_FSEEKO(f, off, whence) _fseeki64((f), static_cast<__int64>(off), (whence))
 #else			// POSIX specific
 	#include <sched.h>
 	#define ICSTDSP_RELINQUISH_TIME_SLICE sched_yield()
+	#define ICSTDSP_FSEEKO(f, off, whence) fseeko((f), static_cast<off_t>(off), (whence))
 #endif
 
 #define T_RIFF 0x46464952						// WAVE chunk tags, contain the 
@@ -85,7 +88,7 @@ int AudioFile::Create(unsigned int nsize, unsigned int nchannels,
 	}
 	size = nsize; rate = nrate; spkpos = nspkpos;   
 	resolution = (unsigned short)nresolution; channels = (unsigned short)nchannels;
-	safe = true;
+	if ((size > 0) && (audio != NULL)) {safe = true;}
 	return 0;
 }
 
@@ -97,14 +100,14 @@ int AudioFile::Load(const char *filename, unsigned int offset, unsigned int fram
 					bool nodata)
 {
 	// open file
-	if (filename[0] == 0) return NOFILE;
+	if (filename == NULL || filename[0] == 0) return NOFILE;
 	if ((file = fopen(filename,"rb")) == NULL) return NOFILE;
 	
 	// check file type
 	int err;
-	unsigned int tag;
-	fread (&tag, sizeof(int), 1, file);
-	if (tag == T_RIFF) {err = LoadWave(offset, frames, nodata);}
+	unsigned int tag = 0;
+	if (fread(&tag, sizeof(unsigned int), 1, file) != 1) {err = FMTERR;}
+	else if (tag == T_RIFF) {err = LoadWave(offset, frames, nodata);}
 	else if (tag == T_FORM) {err = LoadAiff(offset, frames, nodata);}
 	else {err = FMTERR;} 
 	    
@@ -122,25 +125,24 @@ int AudioFile::LoadWave(unsigned int offset, unsigned int frames, bool nodata)
 	unsigned short presolution, pchannels, pformat, blockalign;
 	
 	// check subfile type  
-	fseek (file,4,SEEK_CUR);
-	fread (&data32, sizeof(int), 1, file);
+	if (fseek(file,4,SEEK_CUR) != 0 || fread(&data32, sizeof(int), 1, file) != 1) {return CORRUPT;}
 	if (data32!=T_WAVE) {return FMTERR;} 
 
 	// search for format chunk skipping other chunks
 	if (!GotoChunk(T_FMT, false)) {return CORRUPT;}
 
 	// extract and check parameters from format chunk	   
-	fread (&chunksize, sizeof(int), 1, file);
-	fread (&pformat, sizeof(short), 1, file);
-	fread (&pchannels, sizeof(short), 1, file);
-	fread (&prate, sizeof(int), 1, file); 
-	fseek (file,4,SEEK_CUR);
-	fread (&blockalign, sizeof(short), 1, file); 
-	fread (&presolution, sizeof(short), 1, file);
+	if (fread(&chunksize, sizeof(int), 1, file) != 1 ||
+		fread(&pformat, sizeof(short), 1, file) != 1 ||
+		fread(&pchannels, sizeof(short), 1, file) != 1 ||
+		fread(&prate, sizeof(int), 1, file) != 1 ||
+		fseek(file,4,SEEK_CUR) != 0 ||
+		fread(&blockalign, sizeof(short), 1, file) != 1 ||
+		fread(&presolution, sizeof(short), 1, file) != 1) {return CORRUPT;}
 	if (pformat == F_EXT) {								// read subformat tag if 
-		fseek (file,4,SEEK_CUR);						// WAVE_FORMAT_EXTENSIBLE
-		fread (&pspkpos, sizeof(int), 1, file);
-		fread (&pformat, sizeof(short), 1, file);
+		if (fseek(file,4,SEEK_CUR) != 0 ||				// WAVE_FORMAT_EXTENSIBLE
+			fread(&pspkpos, sizeof(int), 1, file) != 1 ||
+			fread(&pformat, sizeof(short), 1, file) != 1) {return CORRUPT;}
 	}
 	if ((pformat != F_PCM) && (pformat != F_FLOAT)) {return NOSUPPORT;}
 	if ((presolution == 0) || (pchannels == 0)) {return CORRUPT;}
@@ -149,17 +151,18 @@ int AudioFile::LoadWave(unsigned int offset, unsigned int frames, bool nodata)
 
 	// go back to the end of the main chunk and start searching
 	// for a data chunk skipping other chunks
-	fseek (file,12,SEEK_SET);
+	if (fseek(file,12,SEEK_SET) != 0) {return CORRUPT;}
 	if (!GotoChunk(T_DATA, false)) {return CORRUPT;}
 
 	// extract size from data chunk  	      
-	fread (&chunksize, sizeof(int), 1, file);
+	if (fread(&chunksize, sizeof(int), 1, file) != 1) {return CORRUPT;}
 	psize = (chunksize/bytesperword)/pchannels;
 
 	// adjust for segment reading
 	if (offset < psize) {
 		psize -= offset; 
-		fseek (file,offset*pchannels*bytesperword,SEEK_CUR);
+		uint64_t byte_off = static_cast<uint64_t>(offset) * static_cast<uint64_t>(pchannels) * static_cast<uint64_t>(bytesperword);
+		if (ICSTDSP_FSEEKO(file, byte_off, SEEK_CUR) != 0) {return CORRUPT;}
 	}
 	else {psize = 0;} 
 	if (frames > 0) {psize = __min(frames,psize);}
@@ -245,9 +248,10 @@ int AudioFile::LoadWave(unsigned int offset, unsigned int frames, bool nodata)
 		for (j=0; j<pchannels; j++) {
 			k=3*j; m=3*pchannels;
 			for (i=j*psize; i<((j+1)*psize); i++, k+=m) {
-				x = static_cast<int>(buf[k]);
-				x += (static_cast<int>(buf[k+1]) << 8);
-				x += (static_cast<int>(static_cast<char>(buf[k+2])) << 16);
+				uint32_t u = static_cast<uint32_t>(buf[k]) |
+							 (static_cast<uint32_t>(buf[k+1]) << 8) |
+							 (static_cast<uint32_t>(buf[k+2]) << 16);
+				x = (u & 0x00800000u) ? (static_cast<int>(u) - 0x01000000) : static_cast<int>(u);
 				audio[i] = conv24 * static_cast<float>(x);
 			}
 		}
@@ -292,8 +296,7 @@ int AudioFile::LoadAiff(unsigned int offset, unsigned int frames, bool nodata)
 	bool aifc, usefloat = false;						
 	
 	// check subfile type
-	fseek (file,4,SEEK_CUR);
-	fread (&data32, sizeof(int), 1, file);
+	if (fseek(file,4,SEEK_CUR) != 0 || fread(&data32, sizeof(int), 1, file) != 1) {return CORRUPT;}
 	if (data32 == T_AIFF) {aifc = false;}						// AIFF format
 	else if (data32 == T_AIFC) {aifc = true;}					// AIFC format
 	else {return FMTERR;}
@@ -302,13 +305,21 @@ int AudioFile::LoadAiff(unsigned int offset, unsigned int frames, bool nodata)
 	if (!GotoChunk(T_COMM, true)) {return CORRUPT;}
 
 	// extract and check parameters from common chunk	   
-	fread (&chunksize, sizeof(int), 1, file); rev(chunksize);
-	fread (&pchannels, sizeof(short), 1, file); rev(pchannels);
-	fread (&psize, sizeof(int), 1, file); rev(psize);
-	fread (&presolution, sizeof(short), 1, file); rev(presolution);
-	prate = static_cast<unsigned int>(0.5 + ReadExtFloat());
+	if (fread(&chunksize, sizeof(int), 1, file) != 1 ||
+		fread(&pchannels, sizeof(short), 1, file) != 1 ||
+		fread(&psize, sizeof(int), 1, file) != 1 ||
+		fread(&presolution, sizeof(short), 1, file) != 1) {return CORRUPT;}
+	rev(chunksize);
+	rev(pchannels);
+	rev(psize);
+	rev(presolution);
+	double drate = ReadExtFloat();
+	if (!std::isfinite(drate) || drate < 0.0 || drate > static_cast<double>(UINT_MAX) - 0.5) {
+		return CORRUPT;
+	}
+	prate = static_cast<unsigned int>(0.5 + drate);
 	if (aifc) {
-		fread (&data32, sizeof(int), 1, file);
+		if (fread(&data32, sizeof(int), 1, file) != 1) {return CORRUPT;}
 		if ((data32 == F_F32) || (data32 == F_F32CSND)) {usefloat = true;} 
 		else if (data32 != F_NONE) {return NOSUPPORT;}
 	}
@@ -319,17 +330,18 @@ int AudioFile::LoadAiff(unsigned int offset, unsigned int frames, bool nodata)
 	// sound data chunk skipping other chunks, jump to start of audio data,
 	// AIFF files without audio data do not require a sound chunk
 	if (psize > 0)	{	
-		fseek (file,12,SEEK_SET);	
+		if (fseek(file,12,SEEK_SET) != 0) {return CORRUPT;}
 		if (!GotoChunk(T_SSND, true)) {return CORRUPT;}
-		fseek (file,4,SEEK_CUR);
-		fread (&data32, sizeof(int), 1, file); rev(data32);	// audio data offset
-		fseek (file,4+data32,SEEK_CUR);
+		if (fseek(file,4,SEEK_CUR) != 0 || fread(&data32, sizeof(int), 1, file) != 1) {return CORRUPT;}
+		rev(data32);	// audio data offset
+		if (ICSTDSP_FSEEKO(file, 4 + static_cast<uint64_t>(data32), SEEK_CUR) != 0) {return CORRUPT;}
 	}
 	
 	// adjust for segment reading
 	if (offset < psize) {
 		psize -= offset; 
-		fseek (file,offset*pchannels*bytesperword,SEEK_CUR);
+		uint64_t byte_off = static_cast<uint64_t>(offset) * static_cast<uint64_t>(pchannels) * static_cast<uint64_t>(bytesperword);
+		if (ICSTDSP_FSEEKO(file, byte_off, SEEK_CUR) != 0) {return CORRUPT;}
 	}
 	else {psize = 0;} 
 	if (frames > 0) {psize = __min(frames,psize);}
@@ -372,8 +384,8 @@ int AudioFile::LoadAiff(unsigned int offset, unsigned int frames, bool nodata)
 	}
 	else if (bytesperword == 1)								// PCM 8 bit signed
 	{
-		char* buf;
-		try {buf = new char[nofsamples];} catch(...) {buf = NULL;} 
+		signed char* buf;
+		try {buf = new signed char[nofsamples];} catch(...) {buf = NULL;} 
 		if (buf == NULL) {return NOMEMORY;}
 		if (fread(buf,sizeof(char),nofsamples,file) != nofsamples)
 			{delete[] buf; return CORRUPT;}
@@ -429,9 +441,10 @@ int AudioFile::LoadAiff(unsigned int offset, unsigned int frames, bool nodata)
 		for (j=0; j<pchannels; j++) {
 			k=3*j; m=3*pchannels;
 			for (i=j*psize; i<((j+1)*psize); i++, k+=m) {
-				x = static_cast<int>(buf[k+2]);
-				x += (static_cast<int>(buf[k+1]) << 8);
-				x += (static_cast<int>(static_cast<char>(buf[k])) << 16);
+				uint32_t u = (static_cast<uint32_t>(buf[k]) << 16) |
+							 (static_cast<uint32_t>(buf[k+1]) << 8) |
+							 static_cast<uint32_t>(buf[k+2]);
+				x = (u & 0x00800000u) ? (static_cast<int>(u) - 0x01000000) : static_cast<int>(u);
 				audio[i] = conv24 * static_cast<float>(x);
 			}
 		}
@@ -484,17 +497,20 @@ int AudioFile::LoadRaw(const char *filename,	unsigned int offset, unsigned int f
 	bytesperword = 1 + (nresolution-1)/8;
 
 	// open file
-	if (filename[0] == 0) return NOFILE;
+	if (filename == NULL || filename[0] == 0) return NOFILE;
 	if ((file = fopen(filename,"rb")) == NULL) return NOFILE;
 
 	// get file size in frames
-	fseek(file,0,SEEK_END);
-	psize = (ftell(file)/bytesperword)/nchannels;
+	if (fseek(file,0,SEEK_END) != 0) {fclose(file); return ERRREAD;}
+	long fsize = ftell(file);
+	if (fsize < 0) {fclose(file); return ERRREAD;}
+	psize = static_cast<unsigned int>((static_cast<uint64_t>(fsize)/bytesperword)/nchannels);
 	
 	// adjust for segment reading
 	if (offset < psize) {
 		psize -= offset;
-		fseek(file,offset,SEEK_SET);
+		uint64_t byte_off = static_cast<uint64_t>(offset) * static_cast<uint64_t>(nchannels) * static_cast<uint64_t>(bytesperword);
+		if (ICSTDSP_FSEEKO(file, byte_off, SEEK_SET) != 0) {fclose(file); return ERRREAD;}
 	}
 	else {psize = 0;} 
 	if (frames > 0) {psize = __min(frames,psize);}
@@ -502,7 +518,6 @@ int AudioFile::LoadRaw(const char *filename,	unsigned int offset, unsigned int f
 	// fill buffer with deinterleaved data from file
 	int x;
 	unsigned int i,j,k,m;
-	short data16;
 	if (psize == 0)											// no audio data
 	{
 		safe = false;
@@ -533,7 +548,7 @@ int AudioFile::LoadRaw(const char *filename,	unsigned int offset, unsigned int f
 			for (j=0; j<nchannels; j++) {
 				k=j;
 				for (i=j*psize; i<((j+1)*psize); i++, k+=nchannels) {
-					audio[i] = conv8*(static_cast<float>(static_cast<char>(buf[k])));
+					audio[i] = conv8*(static_cast<float>(static_cast<signed char>(buf[k])));
 				}
 			}
 		}
@@ -548,8 +563,8 @@ int AudioFile::LoadRaw(const char *filename,	unsigned int offset, unsigned int f
 		if (psize == 0)	{delete[] buf; fclose(file); return ERRREAD;}
 		if (bigendian) {
 			for (i=0; i<(psize*nchannels); i++) {		
-				data16 = buf[i];
-				buf[i] = ((data16>>8) & 0x00ff) | ((data16<<8) & 0xff00);
+				unsigned short u16 = static_cast<unsigned short>(buf[i]);
+				buf[i] = static_cast<short>(((u16>>8) & 0x00ffu) | ((u16<<8) & 0xff00u));
 			}
 		}
 		safe = false;
@@ -575,15 +590,16 @@ int AudioFile::LoadRaw(const char *filename,	unsigned int offset, unsigned int f
 		safe = false;
 		while (locked) {ICSTDSP_RELINQUISH_TIME_SLICE;}
 		if (audio) {delete[] audio;}
-		try {audio = new float[3*psize*nchannels];} catch (...) {audio = NULL;}
+		try {audio = new float[static_cast<size_t>(psize)*nchannels];} catch (...) {audio = NULL;}
 		if (audio == NULL) {size = 0; delete[] buf; fclose(file); return NOMEMDEL;}
 		if (bigendian) {
 			for (j=0; j<nchannels; j++) {
 				k=3*j; m=3*nchannels;
 				for (i=j*psize; i<((j+1)*psize); i++, k+=m) {
-					x = static_cast<int>(buf[k+2]);
-					x += (static_cast<int>(buf[k+1]) << 8);
-					x += (static_cast<int>(static_cast<char>(buf[k])) << 16);
+					uint32_t u = (static_cast<uint32_t>(buf[k]) << 16) |
+								 (static_cast<uint32_t>(buf[k+1]) << 8) |
+								 static_cast<uint32_t>(buf[k+2]);
+					x = (u & 0x00800000u) ? (static_cast<int>(u) - 0x01000000) : static_cast<int>(u);
 					audio[i] = conv24 * static_cast<float>(x);
 				}
 			}
@@ -592,9 +608,10 @@ int AudioFile::LoadRaw(const char *filename,	unsigned int offset, unsigned int f
 			for (j=0; j<nchannels; j++) {
 				k=3*j; m=3*nchannels;
 				for (i=j*psize; i<((j+1)*psize); i++, k+=m) {
-					x = static_cast<int>(buf[k]);
-					x += (static_cast<int>(buf[k+1]) << 8);
-					x += (static_cast<int>(static_cast<char>(buf[k+2])) << 16);
+					uint32_t u = static_cast<uint32_t>(buf[k]) |
+								 (static_cast<uint32_t>(buf[k+1]) << 8) |
+								 (static_cast<uint32_t>(buf[k+2]) << 16);
+					x = (u & 0x00800000u) ? (static_cast<int>(u) - 0x01000000) : static_cast<int>(u);
 					audio[i] = conv24 * static_cast<float>(x);
 				}
 			}
@@ -610,9 +627,10 @@ int AudioFile::LoadRaw(const char *filename,	unsigned int offset, unsigned int f
 		if (psize == 0)	{delete[] buf; fclose(file); return ERRREAD;}
 		if (bigendian) {
 			for (i=0; i<(psize*nchannels); i++) {					
-				x = buf[i];
-				buf[i] = ((x>>24) & 0x000000ff) | ((x>>8) & 0x0000ff00) | 
-						((x<<8) & 0x00ff0000) | ((x<<24) & 0xff000000);
+				uint32_t u32 = static_cast<uint32_t>(buf[i]);
+				buf[i] = static_cast<int>(
+					((u32>>24) & 0x000000ffu) | ((u32>>8) & 0x0000ff00u) | 
+					((u32<<8) & 0x00ff0000u) | ((u32<<24) & 0xff000000u));
 			}
 		}
 		safe = false;
@@ -694,7 +712,7 @@ int AudioFile::SaveWave(const char *filename)
 	if (bytesperword > 3) {usefloat = true;}
 
 	// open file
-	if (filename[0] == 0) return NOFILE;
+	if (filename == NULL || filename[0] == 0) return NOFILE;
 	if ((file = fopen(filename,"wb")) == NULL) return NOFILE;
 
 	// write main chunk header
@@ -765,9 +783,10 @@ int AudioFile::SaveWave(const char *filename)
 			for (i=j*size; i<((j+1)*size); i++, k+=m) {
 				x = (static_cast<int>(conv*audio[i] + 64.0f)) >> 7;
 				x = __min(x,8388607); x = __max(x,-8388608);
-				buf[k] = static_cast<unsigned char>(x & 0x000000ff);
-				buf[k+1] = static_cast<unsigned char>((x >> 8) & 0x000000ff);
-				buf[k+2] = static_cast<unsigned char>((x >> 16) & 0x000000ff);
+				uint32_t ux = static_cast<uint32_t>(x);
+				buf[k] = static_cast<unsigned char>(ux & 0x000000ffu);
+				buf[k+1] = static_cast<unsigned char>((ux >> 8) & 0x000000ffu);
+				buf[k+2] = static_cast<unsigned char>((ux >> 16) & 0x000000ffu);
 			}
 		}
 		buf[3*nofsamples] = 0;
@@ -805,36 +824,36 @@ int AudioFile::AppendWave(const char *filename)
 	// open file
 	if (!safe) return NODATA;
 	if ((channels == 0) || (rate == 0)) return NOSUPPORT;
-	if (filename[0] == 0) return NOFILE;
+	if (filename == NULL || filename[0] == 0) return NOFILE;
 	if ((file = fopen(filename,"r+b")) == NULL) return NOFILE;
 	
 	// check file type, get total chunk size
-	fread (&data32, sizeof(int), 1, file);
+	if (fread(&data32, sizeof(int), 1, file) != 1) {fclose(file); return FMTERR;}
 	if (data32 != T_RIFF) {fclose(file); return FMTERR;} 
-	fread (&oldallcsize, sizeof(int), 1, file);
-	fread (&data32, sizeof(int), 1, file);
+	if (fread(&oldallcsize, sizeof(int), 1, file) != 1 ||
+		fread(&data32, sizeof(int), 1, file) != 1) {fclose(file); return CORRUPT;}
 	if (data32 != T_WAVE) {fclose(file); return FMTERR;} 
 
 	// search for format chunk skipping other chunks
 	if (!GotoChunk(T_FMT, false)) {fclose(file); return CORRUPT;}
 
 	// do the file properties match those of the audio data to append?	   
-	fseek(file,4,SEEK_CUR);
-	fread (&oldformat, sizeof(short), 1, file);
-	fread (&data16, sizeof(short), 1, file);
+	if (fseek(file,4,SEEK_CUR) != 0 ||
+		fread(&oldformat, sizeof(short), 1, file) != 1 ||
+		fread(&data16, sizeof(short), 1, file) != 1) {fclose(file); return CORRUPT;}
 	if (data16 != channels) {fclose(file); return MISMATCH;}
-	fread (&data32, sizeof(int), 1, file); 
+	if (fread(&data32, sizeof(int), 1, file) != 1) {fclose(file); return CORRUPT;}
 	if (data32 != rate) {fclose(file); return MISMATCH;}
-	fread (&data32, sizeof(int), 1, file); 
+	if (fread(&data32, sizeof(int), 1, file) != 1) {fclose(file); return CORRUPT;}
 	if (data32 != rate*bytesperword*channels) {fclose(file); return MISMATCH;}
-	fread (&data16, sizeof(short), 1, file);
+	if (fread(&data16, sizeof(short), 1, file) != 1) {fclose(file); return CORRUPT;}
 	if (data16 != bytesperword*channels) {fclose(file); return MISMATCH;}
-	fread (&data16, sizeof(short), 1, file);
+	if (fread(&data16, sizeof(short), 1, file) != 1) {fclose(file); return CORRUPT;}
 	oldbytesperword = 1 + (__max(data16,1)-1)/8;
 	if (oldbytesperword != bytesperword) {fclose(file); return MISMATCH;} 
 	if (oldformat == F_EXT) {							// read subformat tag if 
-		fseek (file,8,SEEK_CUR);						// WAVE_FORMAT_EXTENSIBLE
-		fread (&oldformat, sizeof(short), 1, file);
+		if (fseek(file,8,SEEK_CUR) != 0 ||				// WAVE_FORMAT_EXTENSIBLE
+			fread(&oldformat, sizeof(short), 1, file) != 1) {fclose(file); return CORRUPT;}
 		wext = true;
 	}
 	if ((oldformat == F_PCM) && ((oldbytesperword == 2) || (oldbytesperword == 3))) {}
@@ -843,16 +862,14 @@ int AudioFile::AppendWave(const char *filename)
 
 	// search for data chunk skipping other chunks, do not support files with
 	// a format chunk that follows the data chunk
-	fseek(file,12,SEEK_SET);
-	GotoChunk(T_FMT, false);
-	fseek(file,-4,SEEK_CUR);
-	if (!GotoChunk(T_DATA, false)) {fclose(file); return MISMATCH;}
+	if (fseek(file,12,SEEK_SET) != 0 || !GotoChunk(T_FMT, false) ||
+		fseek(file,-4,SEEK_CUR) != 0 || !GotoChunk(T_DATA, false)) {fclose(file); return MISMATCH;}
 
 	// extract number of audio frames from data chunk and jump to its end  	      
-	fread (&data32, sizeof(int), 1, file);
+	if (fread(&data32, sizeof(int), 1, file) != 1) {fclose(file); return CORRUPT;}
 	if ((data32 % 2) == 1) {oldallcsize--;}				// a fill byte was inserted
 	oldsize = (data32/bytesperword)/channels;
-	if (fseek(file,data32,SEEK_CUR) != 0) {fclose(file); return CORRUPT;}
+	if (ICSTDSP_FSEEKO(file, data32, SEEK_CUR) != 0) {fclose(file); return CORRUPT;}
 	if (size > (((UINT_MAX-oldallcsize-1)/bytesperword)/channels)) 
 		{fclose(file); return UNSAVED;}					// chunk size becomes too large
 
@@ -891,9 +908,10 @@ int AudioFile::AppendWave(const char *filename)
 			for (i=j*size; i<((j+1)*size); i++, k+=m) {
 				x = (static_cast<int>(conv*audio[i] + 64.0f)) >> 7;
 				x = __min(x,8388607); x = __max(x,-8388608);
-				buf[k] = static_cast<unsigned char>(x & 0x000000ff);
-				buf[k+1] = static_cast<unsigned char>((x >> 8) & 0x000000ff);
-				buf[k+2] = static_cast<unsigned char>((x >> 16) & 0x000000ff);
+				uint32_t ux = static_cast<uint32_t>(x);
+				buf[k] = static_cast<unsigned char>(ux & 0x000000ffu);
+				buf[k+1] = static_cast<unsigned char>((ux >> 8) & 0x000000ffu);
+				buf[k+2] = static_cast<unsigned char>((ux >> 16) & 0x000000ffu);
 			}
 		}
 		written = fwrite(buf,channels*3*sizeof(char),size,file);
@@ -931,11 +949,13 @@ int AudioFile::AppendWave(const char *filename)
 		}	
 		fseek(file,12,SEEK_SET);							// jump to end of main chunk
 	}
-	GotoChunk(T_DATA, false);
-	data32 = (oldsize+written)*channels*bytesperword;
-	fseek(file,0,SEEK_CUR);									// dummy fseek, required if
-	fwrite(&data32, sizeof(int), 1, file);					// access type (read,write)
-															// changes (GotoChunk reads!)
+	if (GotoChunk(T_DATA, false)) {
+		data32 = (oldsize+written)*channels*bytesperword;
+		fseek(file,0,SEEK_CUR);									// dummy fseek, required if
+		fwrite(&data32, sizeof(int), 1, file);					// access type (read,write)
+																// changes (GotoChunk reads!)
+	}
+	else if (err == 0) {err = INCOMPLETE;}
 	fclose(file);
 	return err;
 }
@@ -946,13 +966,13 @@ int AudioFile::AppendWave(const char *filename)
 // return safe pointer to audio data array
 float* AudioFile::GetSafePt(unsigned int channel, bool lock) 
 {
-	if (channel >= channels) {locked = false; return NULL;}
 	if (!(lock && locked))
 	{
 		locked = lock;
 		if (!safe) {locked = false; return NULL;}
 	}
-	return audio + channel*size;
+	if ((channel >= channels) || (audio == NULL)) {locked = false; return NULL;}
+	return audio + static_cast<size_t>(channel)*size;
 }
 
 // return array size in frames (samples / channels)
@@ -966,6 +986,9 @@ unsigned int AudioFile::GetResolution() {return (unsigned int)resolution;}
 
 // return number of channels
 unsigned int AudioFile::GetChannels() {return (unsigned int)channels;}
+
+// return speaker position flags
+unsigned int AudioFile::GetSpkPos() {return spkpos;}
 
 //******************************
 //* auxiliary
@@ -1000,13 +1023,15 @@ double AudioFile::ReadExtFloat()
 	unsigned char exword[2];							
     unsigned int mh, ml;							// mantissa
 	double res = HUGE_VAL;
-	fread (exword, sizeof(char), 2, file);
-	fread (&mh, sizeof(int), 1, file); rev(mh);
-	fread (&ml, sizeof(int), 1, file); rev(ml);
+	if (fread(exword, sizeof(char), 2, file) != 2 ||
+		fread(&mh, sizeof(int), 1, file) != 1 ||
+		fread(&ml, sizeof(int), 1, file) != 1) {return HUGE_VAL;}
+	rev(mh);
+	rev(ml);
 	ex = ((exword[0] & 0x7f) << 8) | exword[1];
 	if (ex < 0x7fff) {
-		res = ldexp(static_cast<double>(mh+INT_MIN) - INT_MIN, ex-16414);
-		res += ldexp(static_cast<double>(ml+INT_MIN) - INT_MIN, ex-16446);
+		res = ldexp(static_cast<double>(mh), ex-16414) +
+			  ldexp(static_cast<double>(ml), ex-16446);
     }
     if (exword[0] & 0x80) {return -res;} else {return res;}
 }
@@ -1014,15 +1039,15 @@ double AudioFile::ReadExtFloat()
 // advance to a certain chunk
 bool AudioFile::GotoChunk(unsigned int tag, bool bigendian)
 {
-	unsigned int data, chunksize;
-	fread (&data, sizeof(int), 1, file);  
+	unsigned int data = 0, chunksize = 0;
+	if (fread(&data, sizeof(int), 1, file) != 1) {return false;}
 	while (data != tag)   
 	{
-		fread (&chunksize, sizeof(int), 1, file);
+		if (fread(&chunksize, sizeof(int), 1, file) != 1) {return false;}
 		if (bigendian) {rev(chunksize);}
-		chunksize = 2*((chunksize + 1)/2);
-		if (fseek (file,chunksize,SEEK_CUR) != 0) {return false;} 
-		fread (&data, sizeof(int), 1, file);
+		uint64_t skip = (static_cast<uint64_t>(chunksize) + 1u) & ~static_cast<uint64_t>(1u);
+		if (ICSTDSP_FSEEKO(file, skip, SEEK_CUR) != 0) {return false;}
+		if (fread(&data, sizeof(int), 1, file) != 1) {return false;}
 	}
 	return true;
 }

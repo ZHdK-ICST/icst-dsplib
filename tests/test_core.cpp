@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <climits>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <thread>
@@ -987,6 +988,238 @@ void test_audiofile() {
     std::printf("[PASS] AudioFile\n");
 }
 
+void test_audiofile_wave2() {
+    // 1. GetSpkPos() definition & speaker flags
+    {
+        AudioFile af;
+        CHECK(af.Create(16, 2, 16, 44100, SPK_FRONT_LEFT | SPK_FRONT_RIGHT) == 0);
+        CHECK(af.GetSpkPos() == (SPK_FRONT_LEFT | SPK_FRONT_RIGHT));
+    }
+
+    // 2. NULL and empty filename guards
+    {
+        AudioFile af;
+        CHECK(af.Create(8, 1, 16, 44100) == 0);
+        CHECK(af.Load(nullptr) == NOFILE);
+        CHECK(af.Load("") == NOFILE);
+        CHECK(af.LoadRaw(nullptr) == NOFILE);
+        CHECK(af.LoadRaw("") == NOFILE);
+        CHECK(af.SaveWave(nullptr) == NOFILE);
+        CHECK(af.SaveWave("") == NOFILE);
+        CHECK(af.AppendWave(nullptr) == NOFILE);
+        CHECK(af.AppendWave("") == NOFILE);
+    }
+
+    // 3. Create(0, 1) + GetSafePt must not deadlock and must return NULL
+    {
+        AudioFile empty;
+        CHECK(empty.Create(0, 1, 16, 44100) == 0);
+        CHECK(empty.GetSafePt(0, true) == nullptr);
+        CHECK(empty.Create(16, 1, 16, 44100) == 0);
+        CHECK(empty.GetSafePt(5, true) == nullptr);
+        CHECK(empty.Create(8, 1, 16, 44100) == 0);
+        CHECK(empty.GetSafePt(0, false) != nullptr);
+    }
+
+    // 4. LoadRaw: frame offset, 24-bit LE/BE, signed 8-bit, 16-bit/32-bit BE negative samples
+    {
+        const char* p_raw24 = "/tmp/icst_dsp_wave2_raw24.raw";
+        {
+            std::FILE* f = std::fopen(p_raw24, "wb");
+            CHECK(f != nullptr);
+            for (int fr = 0; fr < 8; ++fr) {
+                int32_t s0 = -(fr + 1) * 0x080000;
+                int32_t s1 = (fr + 1) * 0x040000;
+                uint32_t u0 = static_cast<uint32_t>(s0);
+                uint32_t u1 = static_cast<uint32_t>(s1);
+                unsigned char bytes[6] = {
+                    static_cast<unsigned char>(u0 & 0xffu),
+                    static_cast<unsigned char>((u0 >> 8) & 0xffu),
+                    static_cast<unsigned char>((u0 >> 16) & 0xffu),
+                    static_cast<unsigned char>(u1 & 0xffu),
+                    static_cast<unsigned char>((u1 >> 8) & 0xffu),
+                    static_cast<unsigned char>((u1 >> 16) & 0xffu)
+                };
+                CHECK(std::fwrite(bytes, 1, 6, f) == 6);
+            }
+            std::fclose(f);
+        }
+        AudioFile af24;
+        int rc24 = af24.LoadRaw(p_raw24, 3, 4, 2, 24, 44100, 0, false, false);
+        std::remove(p_raw24);
+        CHECK(rc24 == 0);
+        CHECK(af24.GetSize() == 4 && af24.GetChannels() == 2);
+        float* c0 = af24.GetSafePt(0);
+        float* c1 = af24.GetSafePt(1);
+        CHECK(c0 != nullptr && c1 != nullptr);
+        for (int i = 0; i < 4; ++i) {
+            float e0 = -static_cast<float>((3 + i + 1) * 0x080000) / 8388608.0f;
+            float e1 = static_cast<float>((3 + i + 1) * 0x040000) / 8388608.0f;
+            CHECK(std::fabs(c0[i] - e0) < 1e-6f);
+            CHECK(std::fabs(c1[i] - e1) < 1e-6f);
+        }
+
+        // 24-bit BE
+        const char* p_raw24be = "/tmp/icst_dsp_wave2_raw24be.raw";
+        {
+            std::FILE* f = std::fopen(p_raw24be, "wb");
+            CHECK(f != nullptr);
+            uint32_t u0 = static_cast<uint32_t>(-4194304); // -0.5
+            uint32_t u1 = static_cast<uint32_t>(4194304);  // +0.5
+            unsigned char bytes[6] = {
+                static_cast<unsigned char>((u0 >> 16) & 0xffu),
+                static_cast<unsigned char>((u0 >> 8) & 0xffu),
+                static_cast<unsigned char>(u0 & 0xffu),
+                static_cast<unsigned char>((u1 >> 16) & 0xffu),
+                static_cast<unsigned char>((u1 >> 8) & 0xffu),
+                static_cast<unsigned char>(u1 & 0xffu)
+            };
+            CHECK(std::fwrite(bytes, 1, 6, f) == 6);
+            std::fclose(f);
+        }
+        AudioFile af24be;
+        int rc24be = af24be.LoadRaw(p_raw24be, 0, 0, 1, 24, 44100, 0, false, true);
+        std::remove(p_raw24be);
+        CHECK(rc24be == 0 && af24be.GetSize() == 2);
+        CHECK(std::fabs(af24be.GetSafePt(0)[0] + 0.5f) < 1e-6f);
+        CHECK(std::fabs(af24be.GetSafePt(0)[1] - 0.5f) < 1e-6f);
+
+        // 8-bit signed
+        const char* p_raw8s = "/tmp/icst_dsp_wave2_raw8s.raw";
+        {
+            std::FILE* f = std::fopen(p_raw8s, "wb");
+            CHECK(f != nullptr);
+            signed char s8[2] = {-64, 64};
+            CHECK(std::fwrite(s8, 1, 2, f) == 2);
+            std::fclose(f);
+        }
+        AudioFile af8s;
+        int rc8s = af8s.LoadRaw(p_raw8s, 0, 0, 1, 8, 44100, 0, false, false);
+        std::remove(p_raw8s);
+        CHECK(rc8s == 0 && af8s.GetSize() == 2);
+        CHECK(std::fabs(af8s.GetSafePt(0)[0] + 0.5f) < 1e-6f);
+        CHECK(std::fabs(af8s.GetSafePt(0)[1] - 0.5f) < 1e-6f);
+
+        // 16-bit BE & 32-bit BE negative values
+        const char* p_raw16be = "/tmp/icst_dsp_wave2_raw16be.raw";
+        {
+            std::FILE* f = std::fopen(p_raw16be, "wb");
+            CHECK(f != nullptr);
+            unsigned char b16[2] = {0xC0, 0x00}; // -16384
+            CHECK(std::fwrite(b16, 1, 2, f) == 2);
+            std::fclose(f);
+        }
+        AudioFile af16be;
+        int rc16be = af16be.LoadRaw(p_raw16be, 0, 0, 1, 16, 44100, 0, false, true);
+        std::remove(p_raw16be);
+        CHECK(rc16be == 0 && std::fabs(af16be.GetSafePt(0)[0] + 0.5f) < 1e-5f);
+
+        const char* p_raw32be = "/tmp/icst_dsp_wave2_raw32be.raw";
+        {
+            std::FILE* f = std::fopen(p_raw32be, "wb");
+            CHECK(f != nullptr);
+            unsigned char b32[4] = {0xC0, 0x00, 0x00, 0x00}; // -1073741824
+            CHECK(std::fwrite(b32, 1, 4, f) == 4);
+            std::fclose(f);
+        }
+        AudioFile af32be;
+        int rc32be = af32be.LoadRaw(p_raw32be, 0, 0, 1, 32, 44100, 0, false, true);
+        std::remove(p_raw32be);
+        CHECK(rc32be == 0 && std::fabs(af32be.GetSafePt(0)[0] + 0.5f) < 1e-6f);
+    }
+
+    // 5. Truncated WAV EOF (GotoChunk), AppendWave without fact, AIFF ReadExtFloat & 24-bit
+    {
+        const char* p_trunc1 = "/tmp/icst_dsp_wave2_trunc1.wav";
+        {
+            std::FILE* f = std::fopen(p_trunc1, "wb");
+            CHECK(f != nullptr);
+            const unsigned char hdr[12] = {'R','I','F','F', 0x24,0,0,0, 'W','A','V','E'};
+            CHECK(std::fwrite(hdr, 1, 12, f) == 12);
+            std::fclose(f);
+        }
+        AudioFile aft1;
+        int rct1 = aft1.Load(p_trunc1);
+        std::remove(p_trunc1);
+        CHECK(rct1 == CORRUPT);
+
+        // WAV with valid fmt chunk followed by zero-length JUNK chunk at EOF (no data chunk)
+        const char* p_trunc2 = "/tmp/icst_dsp_wave2_trunc2.wav";
+        {
+            std::FILE* f = std::fopen(p_trunc2, "wb");
+            CHECK(f != nullptr);
+            const unsigned char wav[44] = {
+                'R','I','F','F', 36,0,0,0, 'W','A','V','E',
+                'f','m','t',' ', 16,0,0,0, 1,0, 1,0, 0x44,0xAC,0,0, 0x88,0x58,1,0, 2,0, 16,0,
+                'J','U','N','K', 0,0,0,0
+            };
+            CHECK(std::fwrite(wav, 1, 44, f) == 44);
+            std::fclose(f);
+        }
+        AudioFile aft2;
+        int rct2 = aft2.Load(p_trunc2);
+        std::remove(p_trunc2);
+        CHECK(rct2 == CORRUPT);
+
+        // AppendWave on WAVE_FORMAT_EXTENSIBLE with missing fact chunk
+        const char* p_wex = "/tmp/icst_dsp_wave2_wex_nofact.wav";
+        {
+            AudioFile wex;
+            CHECK(wex.Create(4, 1, 24, 44100) == 0);
+            wex.GetSafePt(0)[0] = 0.25f;
+            CHECK(wex.SaveWave(p_wex) == 0);
+            // Overwrite "fact" tag at byte offset 60 with "junk"
+            std::FILE* f = std::fopen(p_wex, "r+b");
+            CHECK(f != nullptr);
+            CHECK(std::fseek(f, 60, SEEK_SET) == 0);
+            const char junk[4] = {'j', 'u', 'n', 'k'};
+            CHECK(std::fwrite(junk, 1, 4, f) == 4);
+            std::fclose(f);
+
+            int arc = wex.AppendWave(p_wex);
+            CHECK(arc == 0);
+            AudioFile check_wex;
+            int lrc = check_wex.Load(p_wex);
+            std::remove(p_wex);
+            CHECK(lrc == 0 && check_wex.GetSize() == 8);
+        }
+
+        // Valid minimal 24-bit AIFF + crafted AIFF with ex = 0x7fff
+        const char* p_aiff = "/tmp/icst_dsp_wave2_test.aiff";
+        auto write_test_aiff = [&](const char* path, unsigned char ex0, unsigned char ex1) {
+            std::FILE* f = std::fopen(path, "wb");
+            CHECK(f != nullptr);
+            // FORM(12) + COMM(26) + SSND(16 + 6 = 22) -> total after FORM+size = 52
+            const unsigned char aiff[60] = {
+                'F','O','R','M', 0,0,0,52, 'A','I','F','F',
+                'C','O','M','M', 0,0,0,18, 0,1, 0,0,0,2, 0,24,
+                ex0,ex1, 0xAC,0x44, 0,0, 0,0, 0,0, // 44100 Hz if ex0=0x40, ex1=0x0E
+                'S','S','N','D', 0,0,0,14, 0,0,0,0, 0,0,0,0,
+                0xC0,0x00,0x00, // -0.5
+                0x40,0x00,0x00  // +0.5
+            };
+            CHECK(std::fwrite(aiff, 1, 60, f) == 60);
+            std::fclose(f);
+        };
+        write_test_aiff(p_aiff, 0x40, 0x0E);
+        AudioFile afa;
+        int rca = afa.Load(p_aiff);
+        std::remove(p_aiff);
+        CHECK(rca == 0 && afa.GetRate() == 44100 && afa.GetSize() == 2);
+        CHECK(std::fabs(afa.GetSafePt(0)[0] + 0.5f) < 1e-6f);
+        CHECK(std::fabs(afa.GetSafePt(0)[1] - 0.5f) < 1e-6f);
+
+        const char* p_aiff_bad = "/tmp/icst_dsp_wave2_bad.aiff";
+        write_test_aiff(p_aiff_bad, 0x7F, 0xFF);
+        AudioFile afb;
+        int rcb = afb.Load(p_aiff_bad);
+        std::remove(p_aiff_bad);
+        CHECK(rcb == CORRUPT);
+    }
+
+    std::printf("[PASS] AudioFile Wave 2 regression tests\n");
+}
+
 void test_neuro() {
     // 1. Neurons + Axons (FeedForward + BackPropagate)
     Neurons in_layer(4, NT_LIN);
@@ -1943,6 +2176,7 @@ int main() {
     test_audioanalysis_rt_overloads();
     test_degenerate_inputs();
     test_audiofile();
+    test_audiofile_wave2();
     test_neuro();
     std::printf("All core tests passed.\n");
     return 0;
