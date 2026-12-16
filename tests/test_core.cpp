@@ -486,6 +486,160 @@ void test_specmath() {
     std::printf("[PASS] SpecMath\n");
 }
 
+void test_specmath_wave2() {
+    // 1. dzbilin (type == 5, highshelf) empirical freqz check at fc=0.05, gain=+12 dB
+    {
+        float af[2] = {}, bf[2] = {};
+        SpecMath::dzbilin(af, bf, 0.05f, 5, 12.0f);
+        double ad[2] = {af[0], af[1]};
+        double bd[2] = {bf[0], bf[1]};
+        float freqs[4] = {0.0005f, 0.05f, 0.45f, 0.4995f};
+        float mag[4] = {}, phase[4] = {};
+        BlkDsp::freqz(mag, phase, freqs, 4, ad, 1, bd, 1);
+        float db[4] = {};
+        for (int i = 0; i < 4; ++i) {
+            db[i] = 20.0f * std::log10(std::max(1e-12f, mag[i]));
+        }
+        std::printf("  [dzbilin highshelf fc=0.05 +12dB] f=0.0005: %.3f dB, f=0.05: %.3f dB, f=0.45: %.3f dB, f=0.4995: %.3f dB\n",
+                    db[0], db[1], db[2], db[3]);
+        std::fflush(stdout);
+        CHECK(std::fabs(db[0] - 0.0f) < 0.2f);
+        CHECK(std::fabs(db[1] - 6.0f) < 0.2f);
+        CHECK(db[2] > 11.5f);
+        CHECK(std::fabs(db[3] - 12.0f) < 0.2f);
+    }
+
+    // 2. roots(double*, float*, int): preserve returned count & copy only 2*n values
+    {
+        double c3[4] = {2.0, -3.0, 1.0, 0.0};
+        float r3[6] = {99.0f, 99.0f, 99.0f, 99.0f, 99.0f, 99.0f};
+        int n3 = SpecMath::roots(c3, r3, 3);
+        CHECK(n3 == 2);
+        CHECK(r3[4] == 99.0f && r3[5] == 99.0f);
+        CHECK((std::fabs(r3[0] - 1.0f) < 1e-4f && std::fabs(r3[2] - 2.0f) < 1e-4f) ||
+              (std::fabs(r3[0] - 2.0f) < 1e-4f && std::fabs(r3[2] - 1.0f) < 1e-4f));
+
+        double c2[3] = {2.0, -3.0, 1.0};
+        float r2[4] = {};
+        CHECK(SpecMath::roots(c2, r2, 2) == 2);
+    }
+
+    // 3. chebyapprox: size <= 1, maxi == 0, upper-bound y[j+1]
+    {
+        double c[5] = {1.0, 1.0, 1.0, 1.0, 1.0};
+        std::vector<float> zeros(16, 0.0f);
+        float err0 = SpecMath::chebyapprox(c, 4, zeros.data(), 16);
+        CHECK(std::isfinite(err0) && err0 == 0.0f);
+
+        float single_y[1] = {3.5f};
+        float err1 = SpecMath::chebyapprox(c, 4, single_y, 1);
+        CHECK(std::isfinite(err1) && err1 == 0.0f);
+        CHECK(std::fabs(c[0] - 3.5) < 1e-12 && c[1] == 0.0 && c[4] == 0.0);
+
+        float err_empty = SpecMath::chebyapprox(c, 4, nullptr, 0);
+        CHECK(std::isfinite(err_empty) && err_empty == 0.0f && c[0] == 0.0);
+
+        std::vector<float> big_y(4096);
+        for (int i = 0; i < 4096; ++i) {
+            double x = -1.0 + 2.0 * i / 4095.0;
+            big_y[i] = static_cast<float>(x * x);
+        }
+        float err_big = SpecMath::chebyapprox(c, 4, big_y.data(), 4096);
+        CHECK(std::isfinite(err_big) && err_big < 1e-3f);
+    }
+
+    // 4. fqbessel, fqbutter, fqcheby: d <= 0 guards
+    {
+        float f[1] = {42.0f}, q[1] = {42.0f};
+        SpecMath::fqbessel(f, q, 0);
+        SpecMath::fqbessel(f, q, -2);
+        SpecMath::fqbutter(f, q, 0);
+        SpecMath::fqbutter(f, q, -2);
+        SpecMath::fqcheby(f, q, 1.0f, 0);
+        SpecMath::fqcheby(f, q, 1.0f, -2);
+        CHECK(f[0] == 42.0f && q[0] == 42.0f);
+    }
+
+    // 5. fqbandpass: local bwi per stage & 1st-order stage fc / bwi
+    {
+        float f4[4] = {}, q4[4] = {}, g4[4] = {};
+        SpecMath::fqbessel(f4, q4, 4);
+        float f1[2] = {f4[0], 0.0f}, q1[2] = {q4[0], 0.0f}, g1[2] = {};
+        SpecMath::fqbandpass(f4, q4, g4, 1000.0f, 200.0f, 2, 0.0f);
+        SpecMath::fqbandpass(f1, q1, g1, 1000.0f, 200.0f, 1, 0.0f);
+        CHECK(std::fabs(f4[0] - f1[0]) < 1e-5f && std::fabs(f4[1] - f1[1]) < 1e-5f);
+        CHECK(std::fabs(q4[0] - q1[0]) < 1e-5f && std::fabs(q4[1] - q1[1]) < 1e-5f);
+        CHECK(std::fabs(g4[0] - g1[0]) < 1e-5f && std::fabs(g4[1] - g1[1]) < 1e-5f);
+
+        float f3[4] = {}, q3[4] = {}, g3[4] = {};
+        SpecMath::fqbessel(f3, q3, 3);
+        float expected_q_1st = 1000.0f / (200.0f * f3[1]);
+        SpecMath::fqbandpass(f3, q3, g3, 1000.0f, 200.0f, 2, 0.0f);
+        CHECK(std::fabs(q3[2] - expected_q_1st) < 1e-4f);
+    }
+
+    // 6. eqzbiquad: fc == 0.0f must not produce NaN
+    {
+        for (int type : {1, 3, 6, 7}) {
+            double a[3] = {}, b[3] = {};
+            SpecMath::eqzbiquad(a, b, 0.0f, 1.0f, type, 6.0f);
+            for (int k = 0; k < 3; ++k) {
+                CHECK(std::isfinite(a[k]) && std::isfinite(b[k]));
+            }
+        }
+    }
+
+    // 7. froot: decreasing function
+    {
+        auto dec_fn = [](float x, float*, int) -> float { return 1.0f - 3.0f * x; };
+        float r = SpecMath::froot(dec_fn, nullptr, 0, 1.0f, 0.0f, 1e-6f);
+        CHECK(std::fabs(r - (1.0f / 3.0f)) < 1e-5f);
+    }
+
+    // 8. findroot (float* & double*): Cauchy bound & pure-imaginary roots
+    {
+        float cf_imag[5] = {4.0f, 0.0f, 5.0f, 0.0f, 1.0f};
+        double cd_imag[5] = {4.0, 0.0, 5.0, 0.0, 1.0};
+        float rf_imag[8] = {}, rd_imag[8] = {};
+        CHECK(SpecMath::roots(cf_imag, rf_imag, 4) == 4);
+        CHECK(SpecMath::roots(cd_imag, rd_imag, 4) == 4);
+        for (const float* r : {rf_imag, rd_imag}) {
+            int im1 = 0, im2 = 0;
+            for (int i = 0; i < 4; ++i) {
+                CHECK(std::fabs(r[2 * i]) < 1e-4f);
+                float aim = std::fabs(r[2 * i + 1]);
+                if (std::fabs(aim - 1.0f) < 1e-4f) ++im1;
+                if (std::fabs(aim - 2.0f) < 1e-4f) ++im2;
+            }
+            CHECK(im1 == 2 && im2 == 2);
+        }
+
+        // Cauchy bound test: (x - 50)(x - 0.1)(x^2 + 1) = x^4 - 50.1x^3 + 6x^2 - 50.1x + 5
+        float cf_cb[5] = {5.0f, -50.1f, 6.0f, -50.1f, 1.0f};
+        double cd_cb[5] = {5.0, -50.1, 6.0, -50.1, 1.0};
+        float rf_cb[8] = {}, rd_cb[8] = {};
+        CHECK(SpecMath::roots(cf_cb, rf_cb, 4) == 4);
+        CHECK(SpecMath::roots(cd_cb, rd_cb, 4) == 4);
+        for (const float* r : {rf_cb, rd_cb}) {
+            bool found50 = false;
+            for (int i = 0; i < 4; ++i) {
+                if (std::fabs(r[2 * i] - 50.0f) < 1e-2f && std::fabs(r[2 * i + 1]) < 1e-2f) {
+                    found50 = true;
+                }
+            }
+            CHECK(found50);
+        }
+    }
+
+    // 9. bessj: negative x symmetry
+    {
+        CHECK(std::fabs(SpecMath::bessj(-20.0f, 2) - SpecMath::bessj(20.0f, 2)) < 1e-4f);
+        CHECK(std::fabs(SpecMath::bessj(-20.0f, 3) + SpecMath::bessj(20.0f, 3)) < 1e-4f);
+    }
+
+    std::printf("[PASS] SpecMath Wave 2 regression tests\n");
+}
+
 void test_audiosynth() {
     constexpr float kSr = 44100.0f;
     constexpr int kBlock = 256;
@@ -1781,6 +1935,7 @@ int main() {
     test_blkdsp();
     test_blkdsp_wave1();
     test_specmath();
+    test_specmath_wave2();
     test_audiosynth();
     test_audiosynth_wave1();
     test_audioanalysis();

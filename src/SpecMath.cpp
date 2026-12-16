@@ -535,7 +535,7 @@ float SpecMath::bessj(float x, int n)
 	if (n == 0) {return static_cast<float>(dbesj0(xd));}
 	if (n < 0) {n = -n; scl -= 2.0*static_cast<double>(n & 1);}
 	if (n == 1) {return static_cast<float>(scl*dbesj1(xd));}
-	if (xd > static_cast<double>(n)) { // evaluate directly
+	if (fabs(xd) > static_cast<double>(n)) { // evaluate directly
 		a = dbesj0(xd);
 		b = dbesj1(xd);
 		c = d = 2.0/xd;
@@ -610,7 +610,7 @@ float SpecMath::froot(	float (*f)(float,float*,int), float* p, int n,
 	if (f(xmin, p, n) < 0) {xhi = xmax; xlo = xmin;}
 	else {xhi = xmin; xlo = xmax;}
 	xm = 0.5f*(xhi + xlo);
-	while ((eps < (xhi - xm)) && ((xm - xlo) > eps)) {
+	while ((eps < fabsf(xhi - xm)) && (fabsf(xm - xlo) > eps)) {
 		if (f(xm, p, n) < 0) {xlo = xm;} else {xhi = xm;}
 		xm = 0.5f*(xhi + xlo);
 	}
@@ -633,6 +633,7 @@ float SpecMath::froot(	float (*f)(float,float*,int), float* p, int n,
 //
 int SpecMath::roots(float* c, float* r, int d)
 {
+	if (d <= 0) {return 0;}
 	int i; float* k; k = new float[d+1];
 	memcpy(k,c,(d+1)*sizeof(float));
 	i = findroot(k,r,d);
@@ -641,14 +642,17 @@ int SpecMath::roots(float* c, float* r, int d)
 }
 int SpecMath::roots(double* c, float* r, int d)
 {
-	int i;
+	if (d <= 0) {return 0;}
+	int i, n;
 	double* k; k = new double[d+1];
 	double* p; p = new double[2*d];
 	for (i=0; i<=d; i++) {k[i] = c[i];}
-	i = findroot(k,p,d);
-	for (i=0; i<(2*d); i++) {r[i] = static_cast<float>(p[i]);}
+	n = findroot(k,p,d);
+	if (n > 0) {
+		for (i=0; i<(2*n); i++) {r[i] = static_cast<float>(p[i]);}
+	}
 	delete[] p; delete[] k;
-	return i;
+	return n;
 }
 int SpecMath::findroot(float* k, float* r, int d)
 {
@@ -656,7 +660,7 @@ int SpecMath::findroot(float* k, float* r, int d)
 	static const float epsinc = 1.4142135f;	// error bound growth per iteration
 	int iter = d*maxiter;					// max overall iterations left
 	int i,j,cnt=0,ridx=0; float temp;
-	float xre,xim,pre,pim,pdre,pdim,pd2re,pd2im,tre,tim,ure,uim,cxre,eps,n,nm1,b;
+	float xre,xim,pre,pim,pdre,pdim,pd2re,pd2im,tre,tim,ure,uim,cxre,cxim,eps,n,nm1,b;
 
 	// remove leading/trailing zeroes
 	while ((k[d] == 0) && (d > 0)) {d--;}
@@ -688,13 +692,14 @@ fr:	// if degree < 3: find roots and terminate
 		tre = fabsf(k[i]);
 		if (tre > b) {b=tre;}
 	}
-	b = 1.0f + tre/fabsf(k[d]);	
+	b = 1.0f + b/fabsf(k[d]);	
 	b *= (4.0f*b);										// (2*Cauchy bound)^2
 	while (1) {
 it:
 		// evaluate polynomial including 1st + 2nd derivative (Horner's method)
 		pre = ure = k[d]; pim = pdre = pdim = pd2re = pd2im = uim = 0;
-		cxre = xre*(1.0f + eps);
+		if (fabsf(xre) >= fabsf(xim)) {cxre = xre*(1.0f + eps); cxim = xim;}
+		else {cxre = xre; cxim = xim*(1.0f + eps);}
 		for (i=d-1; i>=cnt; i--) {
 			tre = pd2re; pd2re = pdre + pd2re*xre - pd2im*xim;
 			pd2im = pdim + tre*xim + pd2im*xre;
@@ -702,8 +707,8 @@ it:
 			pdim = pim + tre*xim + pdim*xre;
 			tre = pre; pre = k[i] + pre*xre - pim*xim;
 			pim = tre*xim + pim*xre;
-			tre = ure; ure = k[i] + ure*cxre - uim*xim;
-			uim = tre*xim + uim*cxre;
+			tre = ure; ure = k[i] + ure*cxre - uim*cxim;
+			uim = tre*cxim + uim*cxre;
 		}
 		pd2re *= 2.0f; pd2im *= 2.0f;
 
@@ -773,7 +778,7 @@ int SpecMath::findroot(double* k, double* r, int d)
 	static const double epsinc = 1.4142135;		// error bound growth per iteration
 	int iter = d*maxiter;						// max overall iterations left
 	int i,j,cnt=0,ridx=0; double temp;
-	double xre,xim,pre,pim,pdre,pdim,pd2re,pd2im,tre,tim,ure,uim,cxre,eps,n,nm1,b;
+	double xre,xim,pre,pim,pdre,pdim,pd2re,pd2im,tre,tim,ure,uim,cxre,cxim,eps,n,nm1,b;
 
 	// remove leading/trailing zeroes
 	while ((k[d] == 0) && (d > 0)) {d--;}
@@ -805,13 +810,14 @@ fr:	// if degree < 3: find roots and terminate
 		tre = fabs(k[i]);
 		if (tre > b) {b=tre;}
 	}
-	b = 1.0 + tre/fabs(k[d]);	
+	b = 1.0 + b/fabs(k[d]);	
 	b *= (4.0*b);										// (2*Cauchy bound)^2
 	while (1) {
 it:
 		// evaluate polynomial including 1st + 2nd derivative (Horner's method)
 		pre = ure = k[d]; pim = pdre = pdim = pd2re = pd2im = uim = 0;
-		cxre = xre*(1.0 + eps);
+		if (fabs(xre) >= fabs(xim)) {cxre = xre*(1.0 + eps); cxim = xim;}
+		else {cxre = xre; cxim = xim*(1.0 + eps);}
 		for (i=d-1; i>=cnt; i--) {
 			tre = pd2re; pd2re = pdre + pd2re*xre - pd2im*xim;
 			pd2im = pdim + tre*xim + pd2im*xre;
@@ -819,8 +825,8 @@ it:
 			pdim = pim + tre*xim + pdim*xre;
 			tre = pre; pre = k[i] + pre*xre - pim*xim;
 			pim = tre*xim + pim*xre;
-			tre = ure; ure = k[i] + ure*cxre - uim*xim;
-			uim = tre*xim + uim*cxre;
+			tre = ure; ure = k[i] + ure*cxre - uim*cxim;
+			uim = tre*cxim + uim*cxre;
 		}
 		pd2re *= 2.0; pd2im *= 2.0;
 
@@ -1192,6 +1198,15 @@ void SpecMath::fitcubic(float* c, float* y)
 // approximation: y(x) = sum(i=0..d){c[i]*T[i](x)}
 float SpecMath::chebyapprox(double* c, int d, float* y, int size)
 {
+	if (d < 0 || size <= 0) {
+		if (d >= 0) {for (int k=0; k<=d; k++) {c[k] = 0.0;}}
+		return 0.0f;
+	}
+	if (size == 1) {
+		c[0] = static_cast<double>(y[0]);
+		for (int k=1; k<=d; k++) {c[k] = 0.0;}
+		return 0.0f;
+	}
 	int i,j;
 	double x,offset;
 	double w = M_PI/static_cast<double>(size);
@@ -1204,7 +1219,9 @@ float SpecMath::chebyapprox(double* c, int d, float* y, int size)
 		x = sz*(0.5 + x*0.5);
 		offset = floor(x);
 		j = static_cast<int>(offset); x -= offset;
-		dp[i] = (1.0-x)*static_cast<double>(y[j])+x*static_cast<double>(y[j+1]);
+		if (j < 0) {j = 0; x = 0.0;}
+		if (j >= (size - 1)) {dp[i] = static_cast<double>(y[size - 1]);}
+		else {dp[i] = (1.0-x)*static_cast<double>(y[j])+x*static_cast<double>(y[j+1]);}
 	}
 	
 	for (j=0; j<=d; j++) {							// calculate coefficients
@@ -1224,7 +1241,7 @@ float SpecMath::chebyapprox(double* c, int d, float* y, int size)
 		err = __max(err,fabs(x-static_cast<double>(y[j])));
 		maxi = __max(maxi,fabs(static_cast<double>(y[j])));
 	}
-	return static_cast<float>(err/maxi);
+	return (maxi > 0.0) ? static_cast<float>(err/maxi) : 0.0f;
 }
 
 //******************************************************************************
@@ -1286,9 +1303,9 @@ void SpecMath::dzbilin(float* a, float* b, float fc, int type, float dbgain)
 			a[1] = z*(y - 1.0f); b[0] = z*(x + 1.0f); b[1] = z*(x - 1.0f);
 			break;
 	case 5: x = expf(dbgain*logf(10.0f)/40.0f);				// highshelf
-			y = tanf(fn)/x;
-			x = x*x*y; z = 1.0f/(1.0f + y);
-			a[1] = z*(1.0f - y); b[0] = z*(x + 1.0f); b[1] = z*(1.0f - x);
+			y = tanf(fn)*x;
+			x *= x; z = 1.0f/(1.0f + y);
+			a[1] = z*(y - 1.0f); b[0] = z*(x + y); b[1] = z*(y - x);
 			break;
 	case 7:	x = sinf(fn); y = cosf(fn);						// allpass
 			z = 2.0f*x/(x+y);
@@ -1316,7 +1333,7 @@ void SpecMath::eqzbiquad(double* a, double* b, float fc, float qbw,
 	if ((type == 1) || (type == 3) || (type == 6) || (type == 7)) 
 	{	// bandwidth prewarping with perception-driven asymmetry compensation 
 		alpha = 1.0/(1.0/alpha + 0.03225*omega*omega*omega);	
-		alpha *= omega/sn;									
+		if (fabs(sn) > DBL_MIN) {alpha *= omega/sn;}
 	}
 	alpha = sn*sinh(0.5*log(2.0)*alpha);
 	switch(type) {
@@ -1499,6 +1516,7 @@ void SpecMath::dsbiquad(float* a, float* b, float fc, float qbw,
 // filters is a 1st-order lowpass which is assigned a quality factor of 0
 void SpecMath::fqbutter(float* f, float* q, int d)
 {
+	if (d <= 0) {return;}
 	float a = M_PI_FLOAT/static_cast<float>(d);
 	float b=0.5f;
 	if (d & 1) {b += 0.5f; f[(d-1)/2] = 1.0f; q[(d-1)/2] = 0;}	// odd degree
@@ -1516,6 +1534,7 @@ void SpecMath::fqbutter(float* f, float* q, int d)
 // filters is a 1st-order lowpass which is assigned a quality factor of 0
 void SpecMath::fqbessel(float* f, float* q, int d)
 {
+	if (d <= 0) {return;}
 	switch(d) {
 	case 1: f[0]=1.0f; q[0]=0;			break;
 	case 2:	f[0]=1.2736f; q[0]=0.5773f; break;
@@ -1559,6 +1578,7 @@ void SpecMath::fqbessel(float* f, float* q, int d)
 // which is assigned a quality factor of 0
 void SpecMath::fqcheby(float* f, float* q, float rdb, int d)
 {
+	if (d <= 0) {return;}
 	float a = 1.0f/static_cast<float>(d), b=0.5f;
 	float g = a*asinhf(1.0f/sqrtf(expf(logf(10.0f)*0.1f*fabsf(rdb)) - 1.0f));
 	float c = coshf(g); c *= c;
@@ -1614,22 +1634,22 @@ void SpecMath::fqbandpass(float* f, float* q, float* g, float fc, float bw,
 		fc = b*sqrtf(d*e);
 	}
 	for (int i=n-1; i>=0; i--) {
+		float bwi = bw*f[i];
 		if (q[i] < 0.5f) {							// use 1 biquad
 			f[2*i] = f[2*i+1] = fc;
-			q[2*i] = fc/bw; q[2*i+1] = 0;
+			q[2*i] = fc/bwi; q[2*i+1] = 0;
 			g[2*i] = g[2*i+1] = 1.0f;
 		}
 		else {										// use 2 biquads
-			bw *= f[i];
-			bws = bw*bw;
+			bws = bwi*bwi;
 			a = 4.0f*fc*fc;
 			b = bws + a;
 			c = 0.5f*(b + sqrtf(b*b - a*bws/(q[i]*q[i])));
 			d = sqrtf(c), e = sqrtf(c - a);
 			f[2*i] = 0.5f*(d - e);
 			f[2*i+1] = 0.5f*(d + e);
-			q[2*i] = q[2*i+1] = q[i]*d/bw;
-			g[2*i] = g[2*i+1] = bw*q[2*i]/fc;
+			q[2*i] = q[2*i+1] = q[i]*d/bwi;
+			g[2*i] = g[2*i+1] = bwi*q[2*i]/fc;
 		}
 	}
 }
