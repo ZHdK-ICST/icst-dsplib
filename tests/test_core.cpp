@@ -5,9 +5,12 @@
 // Copyright (c) 2011-2026, Zurich University of the Arts, Stefano Papetti.
 // All rights reserved.
 
+#include <algorithm>
+#include <climits>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <thread>
 #include <vector>
 
 #include "Common.h"
@@ -1058,12 +1061,307 @@ void test_degenerate_inputs() {
     std::printf("[PASS] Degenerate inputs (zeros, DC, minimal sizes/orders)\n");
 }
 
+void test_audiosynth_wave1() {
+    constexpr float kSr = 44100.0f;
+
+    // 1. ChambFilter empirical block-size invariance & LP frequency response check (mode 0)
+    {
+        auto run_invariance = [&](bool use_cmp, const char* label) {
+            ChambFilter f128(kSr, 20.0f), f64(kSr, 20.0f), f1(kSr, 20.0f);
+            f128.SetType(0);
+            f64.SetType(0);
+            f1.SetType(0);
+
+            // Prime all 3 identically so fc and d converge to target (freq=0.5, res=0.2)
+            std::vector<float> prime(64, 0.0f);
+            for (int blk = 0; blk < 2; ++blk) {
+                if (use_cmp) {
+                    f128.UpdateCmp(prime.data(), 64, 1.0f / 64.0f, 0.5f, 0.2f);
+                    std::fill(prime.begin(), prime.end(), 0.0f);
+                    f64.UpdateCmp(prime.data(), 64, 1.0f / 64.0f, 0.5f, 0.2f);
+                    std::fill(prime.begin(), prime.end(), 0.0f);
+                    f1.UpdateCmp(prime.data(), 64, 1.0f / 64.0f, 0.5f, 0.2f);
+                    std::fill(prime.begin(), prime.end(), 0.0f);
+                } else {
+                    f128.Update(prime.data(), 64, 1.0f / 64.0f, 0.5f, 0.2f);
+                    std::fill(prime.begin(), prime.end(), 0.0f);
+                    f64.Update(prime.data(), 64, 1.0f / 64.0f, 0.5f, 0.2f);
+                    std::fill(prime.begin(), prime.end(), 0.0f);
+                    f1.Update(prime.data(), 64, 1.0f / 64.0f, 0.5f, 0.2f);
+                    std::fill(prime.begin(), prime.end(), 0.0f);
+                }
+            }
+
+            std::vector<float> sig(128);
+            for (int i = 0; i < 128; ++i) {
+                sig[i] = 0.4f * std::sin(2.0f * kPi * 300.0f * i / kSr) +
+                         0.3f * std::sin(2.0f * kPi * 2000.0f * i / kSr) +
+                         0.2f * std::sin(2.0f * kPi * 8000.0f * i / kSr);
+            }
+            std::vector<float> out128 = sig, out64 = sig, out1 = sig;
+
+            if (use_cmp) {
+                f128.UpdateCmp(out128.data(), 128, 1.0f / 128.0f, 0.5f, 0.2f);
+                for (int b = 0; b < 2; ++b) {
+                    f64.UpdateCmp(out64.data() + b * 64, 64, 1.0f / 64.0f, 0.5f, 0.2f);
+                }
+                for (int s = 0; s < 128; ++s) {
+                    f1.UpdateCmp(out1.data() + s, 1, 1.0f, 0.5f, 0.2f);
+                }
+            } else {
+                f128.Update(out128.data(), 128, 1.0f / 128.0f, 0.5f, 0.2f);
+                for (int b = 0; b < 2; ++b) {
+                    f64.Update(out64.data() + b * 64, 64, 1.0f / 64.0f, 0.5f, 0.2f);
+                }
+                for (int s = 0; s < 128; ++s) {
+                    f1.Update(out1.data() + s, 1, 1.0f, 0.5f, 0.2f);
+                }
+            }
+
+            float diff_128_64 = 0.0f, diff_128_1 = 0.0f;
+            for (int i = 0; i < 128; ++i) {
+                diff_128_64 = std::max(diff_128_64, std::fabs(out128[i] - out64[i]));
+                diff_128_1 = std::max(diff_128_1, std::fabs(out128[i] - out1[i]));
+            }
+
+            // Measure LP frequency response at (freq=0.5, res=0.0)
+            auto measure_rms = [&](float freq_hz) {
+                ChambFilter flp(kSr, 20.0f);
+                flp.SetType(0);
+                std::vector<float> z(128, 0.0f);
+                if (use_cmp) { flp.UpdateCmp(z.data(), 128, 1.0f / 128.0f, 0.5f, 0.0f); }
+                else         { flp.Update(z.data(), 128, 1.0f / 128.0f, 0.5f, 0.0f); }
+                std::vector<float> x(1024);
+                for (int i = 0; i < 1024; ++i) {
+                    x[i] = 0.5f * std::sin(2.0f * kPi * freq_hz * i / kSr);
+                }
+                if (use_cmp) { flp.UpdateCmp(x.data(), 1024, 1.0f / 1024.0f, 0.5f, 0.0f); }
+                else         { flp.Update(x.data(), 1024, 1.0f / 1024.0f, 0.5f, 0.0f); }
+                std::vector<float> tail(x.begin() + 512, x.end());
+                return rms_energy(tail);
+            };
+            float rms_lo = measure_rms(150.0f);
+            float rms_hi = measure_rms(15000.0f);
+
+            ChambFilter fdc(kSr, 20.0f);
+            fdc.SetType(0);
+            std::vector<float> dc(1024, 1.0f);
+            if (use_cmp) { fdc.UpdateCmp(dc.data(), 1024, 1.0f / 1024.0f, 0.5f, 0.0f); }
+            else         { fdc.Update(dc.data(), 1024, 1.0f / 1024.0f, 0.5f, 0.0f); }
+
+            std::printf("  [ChambFilter %s] diff(128 vs 64)=%.6g, diff(128 vs 1)=%.6g, "
+                        "rms_lo(150Hz)=%.6f, rms_hi(15kHz)=%.6f, dc=%.6f\n",
+                        label, diff_128_64, diff_128_1, rms_lo, rms_hi, dc.back());
+            std::fflush(stdout);
+
+            return (diff_128_64 < 1e-4f) &&
+                   (diff_128_1 < 1e-4f) &&
+                   (rms_lo > (use_cmp ? 0.1f : 0.25f)) &&
+                   (rms_hi < 0.05f * rms_lo) &&
+                   (std::fabs(dc.back() - (use_cmp ? 0.5f : 1.0f)) < 0.05f);
+        };
+        bool ok_lin = run_invariance(false, "Update");
+        bool ok_cmp = run_invariance(true, "UpdateCmp");
+        CHECK(ok_lin && ok_cmp);
+    }
+
+    // 2. Envelope: ctor init, values <= 0 guard, maxsegs >= 4 for ABDSR, SetSegment type 5 startlevel
+    {
+        Envelope env_fresh(100.0f, 1.0f, 4);
+        std::vector<float> out(16, 1.0f);
+        env_fresh.Update(out.data(), 16);
+        CHECK(all_finite(out));
+        for (float v : out) {
+            CHECK(v == 0.0f);
+        }
+        env_fresh.Update(nullptr, 0);
+        env_fresh.Update(nullptr, -4);
+
+        // ABDSR with maxsegs=3 requested (must clamp to >= 4 so segment 3 works)
+        Envelope abdsr(1000.0f, 1.0f, 3);
+        abdsr.Preset(ENVELOPE_P_ABDSR);
+        abdsr.SetParam(ENVELOPE_TIME, 0.0f, 0);
+        abdsr.SetParam(ENVELOPE_LEVEL, 1.0f, 0);
+        abdsr.SetParam(ENVELOPE_TIME, 0.0f, 1);
+        abdsr.SetParam(ENVELOPE_LEVEL, 0.8f, 1);
+        abdsr.SetParam(ENVELOPE_TIME, 0.2f, 2);
+        abdsr.SetParam(ENVELOPE_LEVEL, 0.6f, 2);
+        abdsr.SetParam(ENVELOPE_TIME, 0.8f, 3);
+        abdsr.SetParam(ENVELOPE_LEVEL, 0.0f, 3);
+        abdsr.Event(0);
+        std::vector<float> segbuf(64, 0.0f);
+        abdsr.Update(segbuf.data(), 64);
+        abdsr.Event(1);
+        abdsr.Update(segbuf.data(), 16);
+        CHECK(segbuf[0] > 0.4f && segbuf[15] > 0.4f);
+
+        // SetSegment type 5: check fabsf(startlevel) instead of stale fabs(x)
+        Envelope env5(100000.0f, 1.0f, 4);
+        env5.SetParam(ENVELOPE_STYPE, ENVELOPE_ST_CLASSICATTACK, 0);
+        env5.SetParam(ENVELOPE_TIME, 0.0f, 0);
+        env5.SetParam(ENVELOPE_LEVEL, 0.8f, 0);
+        env5.SetParam(ENVELOPE_NEXTS, 1.0f, 0);
+        env5.SetParam(ENVELOPE_STYPE, ENVELOPE_ST_CONCAVE, 1);
+        env5.SetParam(ENVELOPE_TIME, 1.0f, 1);
+        env5.SetParam(ENVELOPE_LEVEL, 1.0f, 1);
+        env5.SetParam(ENVELOPE_NEXTS, 2.0f, 1);
+        env5.SetParam(ENVELOPE_STYPE, ENVELOPE_ST_INFINITEEXP, 2);
+        env5.SetParam(ENVELOPE_TIME, 0.5f, 2);
+        env5.SetParam(ENVELOPE_LEVEL, 0.0f, 2);
+        env5.SetParam(ENVELOPE_NEXTS, 2.0f, 2);
+        env5.SetParam(ENVELOPE_RELSEG, 2.0f);
+        env5.Event(0);
+        float two[2] = {};
+        env5.Update(two, 2);
+        env5.Event(1);
+        std::vector<float> rel(16, 0.0f);
+        env5.Update(rel.data(), 16);
+        CHECK(rel[0] > 0.7f);
+    }
+
+    // 3. WaveOsc: maxpitch == minpitch, samples <= 0, wave glide bounds, SetPhase UB & SPSC
+    {
+        WaveOsc wo_eq(64, 2, 440.0f, 440.0f, kSr);
+        std::vector<float> spec(64, 0.0f);
+        spec[1] = 1.0f;
+        wo_eq.LoadTable(spec.data(), 0);
+        wo_eq.LoadTable(spec.data(), 1);
+        std::vector<int> pmod(64, 0);
+        std::vector<float> out(64, 0.0f);
+        wo_eq.Update(out.data(), 64, 1.0f / 64.0f, 0.5f, 0.0f, 0.5f, pmod.data());
+        CHECK(all_finite(out) && rms_energy(out) > 0.1f);
+        wo_eq.Update(nullptr, 0, 0.0f, 0.5f, 0.0f, 0.0f, nullptr);
+        wo_eq.Update(nullptr, -2, 0.0f, 0.5f, 0.0f, 0.0f, nullptr);
+
+        WaveOsc wo_glide(32, 4, 4000.0f, 100.0f, kSr);
+        std::vector<float> spec32(32, 0.0f);
+        spec32[1] = 1.0f;
+        for (int t = 0; t < 4; ++t) {
+            wo_glide.LoadTable(spec32.data(), t);
+        }
+        std::vector<float> g3(3, 0.0f);
+        wo_glide.Update(g3.data(), 3, 1.0f / 3.0f, 0.5f, 0.0f, 1.0f, pmod.data());
+        CHECK(all_finite(g3));
+        wo_glide.Update(g3.data(), 3, 1.0f, 0.5f, 0.0f, 0.0f, pmod.data());
+        CHECK(all_finite(g3));
+    }
+
+    // 4. VarDelay: samples <= 0, delay non-negative clamp
+    {
+        VarDelay vd(16.0f);
+        vd.Update(nullptr, nullptr, 0, 0.0f, 1.0f);
+        vd.Update(nullptr, nullptr, -2, 0.0f, 1.0f);
+
+        std::vector<float> fill_in(16, 10.0f), fill_out(16, 0.0f);
+        vd.Update(fill_in.data(), fill_out.data(), 16, 1.0f / 16.0f, 10.0f);
+
+        std::vector<float> z_in(4, 0.0f), z_out(4, 0.0f);
+        vd.Update(z_in.data(), z_out.data(), 3, 1.0f, 0.0f);
+        CHECK(all_finite(z_out));
+        vd.Update(z_in.data(), z_out.data(), 4, 0.25f, 0.0f);
+        CHECK(all_finite(z_out));
+        for (float v : z_out) {
+            CHECK(std::fabs(v) < 5.0f);
+        }
+    }
+
+    // 5. RawSawOsc: LFO threshold & int32 overflow + SetPhase UB across all 4 oscs
+    {
+        RawSawOsc rso_mid(0.003f * kSr, 1.0f, kSr);
+        std::vector<int> pmod(64, 0);
+        std::vector<float> out(64, 0.0f);
+        rso_mid.SetPhase(0.75f);
+        rso_mid.SetPhase(1.0f);
+        rso_mid.Update(out.data(), 64, 1.0f / 64.0f, 1.0f, pmod.data());
+        CHECK(all_finite(out));
+
+        RawSawOsc rso_lfo(0.0019f * kSr, 0.01f, kSr);
+        rso_lfo.SetPhase(0.75f);
+        rso_lfo.Update(out.data(), 64, 1.0f / 64.0f, 1.0f, pmod.data());
+        CHECK(all_finite(out));
+
+        WaveOsc wo(32, 2, 4000.0f, 20.0f, kSr);
+        std::vector<float> spec32(32, 0.0f);
+        spec32[1] = 1.0f;
+        wo.LoadTable(spec32.data(), 0);
+        wo.LoadTable(spec32.data(), 1);
+        wo.SetPhase(0.25f);
+        wo.SetPhase(0.75f);
+        wo.SetPhase(1.0f);
+        wo.Update(out.data(), 64, 1.0f / 64.0f, 0.5f, 0.0f, 0.0f, pmod.data());
+        CHECK(all_finite(out));
+
+        FMOsc fm(4000.0f, 20.0f, kSr);
+        fm.SetPhase(0.25f);
+        fm.SetPhase(0.75f);
+        fm.SetPhase(1.0f);
+        fm.UpdateCar(out.data(), 64, 1.0f / 64.0f, 0.5f, 0.5f, 0.0f, pmod.data());
+        CHECK(all_finite(out));
+
+        VAOsc va(4000.0f, 20.0f, kSr);
+        va.SetPhase(0.25f);
+        va.SetPhase(0.75f);
+        va.SetPhase(1.0f);
+        va.Update(out.data(), 64, 1.0f / 64.0f, 0.5f, 0.5f, pmod.data());
+        CHECK(all_finite(out));
+    }
+
+    // 6. SampleOsc, ChambFilter, MoogFilter copy constructors (shared table refcount)
+    {
+        std::vector<float> sbuf(128 + 16, 0.0f);
+        for (int i = 0; i < 128; ++i) {
+            sbuf[i] = std::sin(2.0f * kPi * 2.0f * i / 128.0f);
+        }
+        SampleOsc sa;
+        sa.PreComp(sbuf.data(), 128, 0, kSr);
+        {
+            SampleOsc sb(sa);
+            SampleOsc sc;
+            sc = sa;
+            float sout[16] = {};
+            (void)sb.Update(sout, sbuf.data(), 16, 1.0f / 16.0f, 1.0f, 128, 0, 0.0f);
+            (void)sc.Update(sout, sbuf.data(), 16, 1.0f / 16.0f, 1.0f, 128, 0, 0.0f);
+        }
+        float sout[16] = {};
+        CHECK(sa.Update(sout, sbuf.data(), 16, 1.0f / 16.0f, 1.0f, 128, 0, 0.0f) == 0);
+
+        ChambFilter ca(kSr, 20.0f);
+        {
+            ChambFilter cb(ca);
+            ChambFilter cc(kSr, 20.0f);
+            cc = ca;
+            float d[16] = {};
+            cb.Update(d, 16, 1.0f / 16.0f, 0.5f, 0.2f);
+            cc.UpdateCmp(d, 16, 1.0f / 16.0f, 0.5f, 0.2f);
+        }
+        float cd[16] = {1.0f};
+        ca.Update(cd, 16, 1.0f / 16.0f, 0.5f, 0.2f);
+        CHECK(std::isfinite(cd[0]));
+
+        MoogFilter ma(kSr, 20.0f);
+        {
+            MoogFilter mb(ma);
+            MoogFilter mc(kSr, 20.0f);
+            mc = ma;
+            float d[16] = {};
+            mb.Update(d, 16, 1.0f / 16.0f, 0.5f, 0.2f);
+            mc.Update(d, 16, 1.0f / 16.0f, 0.5f, 0.2f);
+        }
+        float md[16] = {1.0f};
+        ma.Update(md, 16, 1.0f / 16.0f, 0.5f, 0.2f);
+        CHECK(std::isfinite(md[0]));
+    }
+
+    std::printf("[PASS] AudioSynth Wave 1 regression tests\n");
+}
+
 } // namespace
 
 int main() {
     test_blkdsp();
     test_specmath();
     test_audiosynth();
+    test_audiosynth_wave1();
     test_audioanalysis();
     test_audioanalysis_rt_overloads();
     test_degenerate_inputs();

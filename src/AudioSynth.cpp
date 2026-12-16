@@ -63,7 +63,7 @@ WaveOsc::WaveOsc(int tablesize, int tables, float maxpitch, float minpitch,
 	y = __max(1.0f, ceilf(x/logf(gamma)));
 	pblocks = static_cast<int>(y);
 	gamma = expf(x/y);
-	pcrit = __min(0.99f,__max(0, logf(flow/minpitch)/pconv));
+	pcrit = (pconv > FLT_MIN) ? __min(0.99f,__max(0.0f, logf(flow/minpitch)/pconv)) : 0.0f;
 	alpha = 1.0f/(1.0f - pcrit);
 	beta = flim/flow;
 
@@ -110,7 +110,8 @@ WaveOsc::WaveOsc(int tablesize, int tables, float maxpitch, float minpitch,
 		pscl *= 2.0f;
 	}
 
-	nphi = pccnt2 = 0;
+	pccnt2 = 0;
+	nphi.store(0, std::memory_order_relaxed);
 	pccnt1.store(0, std::memory_order_relaxed);
 }
 
@@ -165,7 +166,8 @@ void WaveOsc::LoadTable(float* d, int idx)
 void WaveOsc::SetPhase(float phase) 
 {
 	phase = __max(0,__min(1.0f,phase));
-	nphi = SpecMath::fdtoi(1073741824.0*static_cast<double>(phase)) << 2;
+	int p = static_cast<int>(static_cast<unsigned int>(SpecMath::fdtoi(1073741824.0*static_cast<double>(phase))) << 2);
+	nphi.store(p, std::memory_order_relaxed);
 	pccnt1.fetch_add(1, std::memory_order_release);
 }
 
@@ -173,19 +175,25 @@ void WaveOsc::SetPhase(float phase)
 void WaveOsc::Update(float* d, int samples, float invsmp, float pitch, 
 					 float pitchmod, float wave, int* pmod)
 {
+	if (samples <= 0) {return;}
 	int i,j,idx,pwave,dwave,df;
 	float x,frac,cfrac,wfrac;
 
 	// control rate processing
 	wave = __max(__min(wave,1.0f),0);
-	dwave = SpecMath::ffdtoi(static_cast<double>(invsmp)*
+	const int wmax = static_cast<int>((static_cast<unsigned int>(wtables - 1) << wshift) - 1u);
+	dwave = SpecMath::ffdtoi((1.0 / static_cast<double>(samples)) *
 				(wconv*static_cast<double>(wave) - static_cast<double>(w)));
 	x = __max(__min(alpha*(pitch - pcrit),1.0f),0);
 	pwave = tsize*(SpecMath::fdtoi(static_cast<double>(pbkconv*x)) >> 16);
 	x = pmin*SpecMath::fexp(pconv*__max(__min(pitch + pitchmod,1.0f),0));
 	df = SpecMath::ffdtoi(static_cast<double>(invsmp)*
 					(static_cast<double>(x) - static_cast<double>(dphi)));
-	while (pccnt1.load(std::memory_order_acquire) != pccnt2) {phi = nphi; pccnt2++;}
+	int cnt = pccnt1.load(std::memory_order_acquire);
+	if (cnt != pccnt2) {
+		phi = nphi.load(std::memory_order_relaxed);
+		pccnt2 = cnt;
+	}
 
 	// audio rate processing
 	for (i=0; i<samples; i++) {
@@ -201,10 +209,12 @@ void WaveOsc::Update(float* d, int samples, float invsmp, float pitch,
 		dphi += df;									// update frequency
 		
 		// wave selection
+		w = __max(0, __min(wmax, w));
+		int wi = __max(0, __min(wtables - 2, w >> wshift));
 		idx += pwave;								// pitch dependent offset
-		idx += (wsize*(w >> wshift));				// wave selector offset
+		idx += (wsize*wi);							// wave selector offset
 		wfrac = wscl*static_cast<float>(w & wmask);	//
-		w += dwave;									// update wave selector	
+		w = __max(0, __min(wmax, w + dwave));		// update wave selector	
 
 		// calculate output as weighted sum of linear interpolated waves
 		x = cfrac*table[idx] + frac*table[idx+1];
@@ -403,14 +413,17 @@ VarDelay::~VarDelay() {if (d) delete[] d;}
 void VarDelay::Update(float* in, float* out, int samples, float invsmp,
 					  float length)
 {
+	if (samples <= 0) {return;}
+	(void)invsmp;
 	float adn[2];
 	adn[0] = adtab[adidx]; adn[1] = adtab[adidx+1]; adidx = (adidx+2) & 0xe;
 	int i,ridx,dinc; float g;
 	length = __max(0, __min(llim,length) - 0.3f);
-	dinc = SpecMath::ffdtoi(static_cast<double>(invsmp)*
+	dinc = SpecMath::ffdtoi((1.0 / static_cast<double>(samples)) *
 			(static_cast<double>(dscl*length) - static_cast<double>(delay)));
 	for (i=0; i<samples; i++) {
 		delay += dinc;
+		if (delay < 0) {delay = 0;}
 		d[widx] = in[i];
 		ridx = (widx - (delay >> dshift)) & wrapmask;
 		widx = (widx + 1) & wrapmask;
@@ -453,6 +466,16 @@ SampleOsc::SampleOsc()
 	// init states
 	idx = 0; didx = static_cast<icstdsp_int64>(0x40000000) << 2;
 
+	instances++;
+	csSampleOsc.Leave();					// single thread access off
+}
+
+// copy construction
+SampleOsc::SampleOsc(const SampleOsc& src)
+{
+	csSampleOsc.Enter();					// single thread access on
+	idx = src.idx;
+	didx = src.didx;
 	instances++;
 	csSampleOsc.Leave();					// single thread access off
 }
@@ -557,7 +580,7 @@ int SampleOsc::Update(float* out, float* d, int samples, float invsmp,
 // construction 
 Envelope::Envelope(float tmax, float tmin, int maxsegs)
 {
-	maxsegs = __max(3,maxsegs);		// enough to support preset envelopes
+	maxsegs = __max(4,maxsegs);		// enough to support preset envelopes
 	
 	// prepare idle segment
 	idleseg = maxsegs;
@@ -574,13 +597,15 @@ Envelope::Envelope(float tmax, float tmin, int maxsegs)
 	sgm = relseg = idleseg;
 	cnt = INT_MAX;
 	cout = 0;
+	a = b = c = x = dx = 0.0f;
 	for (int i=0; i<maxsegs; i++) {
 		type[i] = 5;
 		nextsgm[i] = idleseg;
 		endlevel[i] = time[i] = timemodint[i] = 0;
 	}
 	levelmodint = 0;
-	evcnt2 = event = 0;
+	evcnt2 = 0;
+	event.store(0, std::memory_order_relaxed);
 	evcnt1.store(0, std::memory_order_relaxed);
 	
 	// set time scale factors according to control range
@@ -603,11 +628,13 @@ Envelope::~Envelope()
 // control update
 void Envelope::Update(float* out, int values, float tmod, float lmod)
 {
+	if (values <= 0) {return;}
 	int i,pts;
 
 	// check for events
-	while (evcnt1.load(std::memory_order_acquire) != evcnt2) {
-		switch(event) {
+	int evcnt = evcnt1.load(std::memory_order_acquire);
+	if (evcnt != evcnt2) {
+		switch(event.load(std::memory_order_relaxed)) {
 		case 0:	// key down
 				SetSegment(0,cout,tmod,lmod); break;
 		case 1:	// key up
@@ -615,7 +642,7 @@ void Envelope::Update(float* out, int values, float tmod, float lmod)
 		case 2:	// set to idle state
 				SetSegment(idleseg,cout,tmod,lmod); break;
 		}
-		evcnt2++;
+		evcnt2 = evcnt;
 	}
 	
 	// compute envelope
@@ -688,14 +715,14 @@ void Envelope::SetSegment(int newseg, float startlevel, float tmod, float lmod)
 	case 5:	// infinite exponential
 			a = 1.0f/static_cast<float>(cnt);
 			b = 1.0f - a;
-			if (fabs(endlev) > 1e-5f) {
+			if (fabsf(endlev) > 1e-5f) {
 				a *= endlev;
 				cnt = INT_MAX;
 				x = startlevel;
 			}
 			else {
 				a = 0;
-				if (fabs(x) > 1e-5f) {
+				if (fabsf(startlevel) > 1e-5f) {
 					cnt *= 12;
 					x = startlevel;	
 				}
@@ -711,7 +738,7 @@ void Envelope::SetSegment(int newseg, float startlevel, float tmod, float lmod)
 // create event
 void Envelope::Event(int id)
 {
-	event = id;
+	event.store(id, std::memory_order_relaxed);
 	evcnt1.fetch_add(1, std::memory_order_release);
 }
 
@@ -891,6 +918,23 @@ ChambFilter::ChambFilter(float smprate, float fmin)
 	csChambFilter.Leave();					// single thread access off
 }
 
+// copy construction
+ChambFilter::ChambFilter(const ChambFilter& src)
+{
+	csChambFilter.Enter();					// single thread access on
+	adidx = src.adidx;
+	a = src.a;
+	b = src.b;
+	lim = src.lim;
+	d = src.d;
+	fc = src.fc;
+	fscl1 = src.fscl1;
+	fscl2 = src.fscl2;
+	ftype = src.ftype;
+	instances++;
+	csChambFilter.Leave();					// single thread access off
+}
+
 //destruction
 ChambFilter::~ChambFilter()
 {	
@@ -925,7 +969,6 @@ void ChambFilter::Update(	float* data, int samples, float invsmp,
 	switch(ftype) {
 	case 0:	// lowpass
 		f = fc*fc;
-		b += (f*a);
 		for (i=0; i<samples; i++) {
 			in = data[i] + tab[adidx];
 			adidx = (adidx + 1) & 0xfff;
@@ -1030,7 +1073,6 @@ void ChambFilter::UpdateCmp(float* data, int samples, float invsmp,
 	switch(ftype) {
 	case 0:	// lowpass
 		f = fc*fc;
-		b += (f*a);
 		for (i=0; i<samples; i++) {
 			inscl = 0.5f*(data[i] + tab[adidx]);
 			adidx = (adidx + 1) & 0xfff;
@@ -1153,8 +1195,28 @@ MoogFilter::MoogFilter(float smprate, float fmin)
 	// init states
 	rc = s1 = s2 = s3 = s4 = s5 = s6 = s7 = s8 = slim = previn = 0;
 	fc = 1.0f;
+	dfc = drc = 0.0f;
 	adidx = (2531*instances) & 0xfff;
 
+	instances++;
+	csMoogFilter.Leave();					// single thread access off
+}
+
+// copy construction
+MoogFilter::MoogFilter(const MoogFilter& src)
+{
+	csMoogFilter.Enter();					// single thread access on
+	adidx = src.adidx;
+	s1 = src.s1; s2 = src.s2; s3 = src.s3; s4 = src.s4; s5 = src.s5;
+	slim = src.slim;
+	s6 = src.s6; s7 = src.s7; s8 = src.s8;
+	fscl1 = src.fscl1;
+	fscl2 = src.fscl2;
+	fc = src.fc;
+	dfc = src.dfc;
+	rc = src.rc;
+	drc = src.drc;
+	previn = src.previn;
 	instances++;
 	csMoogFilter.Leave();					// single thread access off
 }
@@ -1287,7 +1349,8 @@ FMOsc::FMOsc(float maxpitch, float minpitch, float smprate)
 	pconv = logf(maxpitch/minpitch);
 	
 	// init states
-	phi = dphi = ampl = fb = tval = nphi = pccnt2 = 0; fampl = 0;
+	phi = dphi = ampl = fb = tval = pccnt2 = 0; fampl = 0;
+	nphi.store(0, std::memory_order_relaxed);
 	pccnt1.store(0, std::memory_order_relaxed);
 
 	instances++;
@@ -1307,7 +1370,8 @@ FMOsc::~FMOsc()
 void FMOsc::SetPhase(float phase) 
 {
 	phase = __max(0,__min(1.0f,phase));
-	nphi = SpecMath::fdtoi(1073741824.0*static_cast<double>(phase)) << 2;
+	int p = static_cast<int>(static_cast<unsigned int>(SpecMath::fdtoi(1073741824.0*static_cast<double>(phase))) << 2);
+	nphi.store(p, std::memory_order_relaxed);
 	pccnt1.fetch_add(1, std::memory_order_release);
 }
 
@@ -1325,7 +1389,12 @@ void FMOsc::UpdateCar(	float* out, int samples, float invsmp, float pitch,
 	x = 0.63f*FLT_INTMAX*__max(__min(fbk,1.0f),0);
 	dfb = SpecMath::ffdtoi(static_cast<double>(invsmp)*
 					(static_cast<double>(x) - static_cast<double>(fb)));
-	while (pccnt1.load(std::memory_order_acquire) != pccnt2) {phi = nphi; tval = 0; pccnt2++;}
+	int cnt = pccnt1.load(std::memory_order_acquire);
+	if (cnt != pccnt2) {
+		phi = nphi.load(std::memory_order_relaxed);
+		tval = 0;
+		pccnt2 = cnt;
+	}
 
 	// audio rate processing
 	if (add) {
@@ -1368,7 +1437,12 @@ void FMOsc::UpdateMod(	int* out, int samples, float invsmp, float pitch,
 	x = 0.63f*FLT_INTMAX*__max(__min(fbk,1.0f),0);
 	dfb = SpecMath::ffdtoi(static_cast<double>(invsmp)*
 					(static_cast<double>(x) - static_cast<double>(fb)));
-	while (pccnt1.load(std::memory_order_acquire) != pccnt2) {phi = nphi; tval = 0; pccnt2++;}
+	int cnt = pccnt1.load(std::memory_order_acquire);
+	if (cnt != pccnt2) {
+		phi = nphi.load(std::memory_order_relaxed);
+		tval = 0;
+		pccnt2 = cnt;
+	}
 
 	// audio rate processing
 	if (add) {
@@ -1427,7 +1501,8 @@ VAOsc::VAOsc(float maxpitch, float minpitch, float smprate)
 	pconv = logf(maxpitch/minpitch);
 	
 	// init states
-	phi = dphi = shp = nphi = pccnt2 = 0;
+	phi = dphi = shp = pccnt2 = 0;
+	nphi.store(0, std::memory_order_relaxed);
 	pccnt1.store(0, std::memory_order_relaxed);
 	invf = 2147483647; pw = -1073741824;
 	prevout = 0;
@@ -1452,7 +1527,8 @@ void VAOsc::SetShape(int shape) {shp = __max(0,__min(1,shape));}
 void VAOsc::SetPhase(float phase)
 {
 	phase = __max(0,__min(1.0f,phase));
-	nphi = SpecMath::fdtoi(1073741824.0*static_cast<double>(phase)) << 2;
+	int p = static_cast<int>(static_cast<unsigned int>(SpecMath::fdtoi(1073741824.0*static_cast<double>(phase))) << 2);
+	nphi.store(p, std::memory_order_relaxed);
 	pccnt1.fetch_add(1, std::memory_order_release);
 }
 
@@ -1469,7 +1545,11 @@ void VAOsc::Update(float* out,	int samples, float invsmp,
 	x = 562949953421312.0f/x;
 	dinvf = SpecMath::ffdtoi(static_cast<double>(invsmp)*
 					(static_cast<double>(x) - static_cast<double>(invf)));
-	while (pccnt1.load(std::memory_order_acquire) != pccnt2) {phi = nphi; pccnt2++;}
+	int cnt = pccnt1.load(std::memory_order_acquire);
+	if (cnt != pccnt2) {
+		phi = nphi.load(std::memory_order_relaxed);
+		pccnt2 = cnt;
+	}
 
 	switch(shp) {
 	case 0:
@@ -1535,7 +1615,7 @@ RawSawOsc::RawSawOsc(float maxpitch, float minpitch, float smprate)
 	// init pitch conversion
 	float x;
 	if (maxpitch < minpitch) {x = maxpitch; maxpitch = minpitch; minpitch = x;}
-	if (maxpitch > (0.0038f*smprate)) {mode = 0; x = 0.000023f;}
+	if (maxpitch > (0.0019f*smprate)) {mode = 0; x = 0.000023f;}
 	else {mode = 1; x = 1e-7f;}
 	maxpitch = __max(x*smprate,__min(0.4999f*smprate,maxpitch));
 	minpitch = __max(x*smprate,__min(0.4999f*smprate,minpitch));
@@ -1544,7 +1624,8 @@ RawSawOsc::RawSawOsc(float maxpitch, float minpitch, float smprate)
 	pconv = logf(maxpitch/minpitch);
 
 	// init states
-	phi = dphi = nphi = pccnt2 = 0;
+	phi = dphi = pccnt2 = 0;
+	nphi.store(0, std::memory_order_relaxed);
 	pccnt1.store(0, std::memory_order_relaxed);
 }
 
@@ -1552,7 +1633,8 @@ RawSawOsc::RawSawOsc(float maxpitch, float minpitch, float smprate)
 void RawSawOsc::SetPhase(float phase)
 {
 	phase = __max(0,__min(1.0f,phase));
-	nphi = SpecMath::fdtoi(1073741824.0*static_cast<double>(phase)) << 2;
+	int p = static_cast<int>(static_cast<unsigned int>(SpecMath::fdtoi(1073741824.0*static_cast<double>(phase))) << 2);
+	nphi.store(p, std::memory_order_relaxed);
 	pccnt1.fetch_add(1, std::memory_order_release);
 }
 
@@ -1566,7 +1648,11 @@ void RawSawOsc::Update(float* out, int samples, float invsmp,
 	x = pmin*SpecMath::fexp(pconv*__max(__min(pitch,1.0f),0));
 	df = SpecMath::ffdtoi(static_cast<double>(invsmp)*
 					(static_cast<double>(x) - static_cast<double>(dphi)));
-	while (pccnt1.load(std::memory_order_acquire) != pccnt2) {phi = nphi; pccnt2++;}
+	int cnt = pccnt1.load(std::memory_order_acquire);
+	if (cnt != pccnt2) {
+		phi = nphi.load(std::memory_order_relaxed);
+		pccnt2 = cnt;
+	}
 
 	// audio rate processing
 	if (mode == 0) {	// audio mode

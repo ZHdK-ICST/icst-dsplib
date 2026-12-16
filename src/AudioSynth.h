@@ -111,7 +111,8 @@ private:
 	int wmask;							// c.d.w.s. to wave frac mask
 	float wscl;							// c.d.w.s. to wave frac factor
 	double wconv;						// control input to wave no factor
-	int nphi,pccnt2;					// SetPhase aux variables
+	int pccnt2;							// SetPhase aux variable
+	std::atomic<int> nphi;				// SetPhase target phase
 	std::atomic<int> pccnt1;			// SetPhase sync counter
 	WaveOsc& operator = (const WaveOsc& src);	// do not allow copies
 	WaveOsc(const WaveOsc& src);				// and assignments
@@ -280,6 +281,10 @@ public:
 	 * @note Constructing the first instance takes extra time to initialize a shared interpolation table.
 	 */
 	SampleOsc();
+	/** @brief Copies a sample playback oscillator, preserving playback state and incrementing the shared table reference count. */
+	SampleOsc(const SampleOsc& src);
+	/** @brief Assigns a sample playback oscillator's playback state. */
+	SampleOsc& operator = (const SampleOsc& src) = default;
 	/** @brief Destroys the oscillator (releases the shared table when the last instance is destroyed). */
 	~SampleOsc();
 	/**
@@ -429,7 +434,7 @@ private:
 	float* time;						// .. time constant
 	float* timemodint;					// .. time modulation intensity		
 	float levelmodint;					// global level modulation intensity
-	int event;							// most recent event
+	std::atomic<int> event;				// most recent event
 	int evcnt2;							// event counter (reader)
 	std::atomic<int> evcnt1;			// event counter (writer)
 	int sgm;							// current segment index
@@ -495,6 +500,10 @@ public:
 	 */
 	ChambFilter(	float smprate,
 					float fmin=5.0f	);
+	/** @brief Copies a Chamberlin filter, preserving state and incrementing the shared table reference count. */
+	ChambFilter(const ChambFilter& src);
+	/** @brief Assigns a Chamberlin filter's parameters and state. */
+	ChambFilter& operator = (const ChambFilter& src) = default;
 	/** @brief Destroys the filter (releases the shared table when the last instance is destroyed). */
 	~ChambFilter();
 	/**
@@ -559,6 +568,10 @@ public:
 	 */
 	MoogFilter(		float smprate,
 					float fmin=5.0f	);
+	/** @brief Copies a Moog filter, preserving state and incrementing the shared table reference count. */
+	MoogFilter(const MoogFilter& src);
+	/** @brief Assigns a Moog filter's parameters and state. */
+	MoogFilter& operator = (const MoogFilter& src) = default;
 	/** @brief Destroys the filter (releases the shared table when the last instance is destroyed). */
 	~MoogFilter();
 	/**
@@ -668,7 +681,8 @@ private:
 	int ampl;							// amplitude (modulator output)
 	int fb;								// PM feedback intensity
 	int tval;							// last cosine table value
-	int nphi,pccnt2;					// SetPhase aux variables
+	int pccnt2;							// SetPhase aux variable
+	std::atomic<int> nphi;				// SetPhase target phase
 	std::atomic<int> pccnt1;			// SetPhase sync counter
 	float pconv;						// pitch conversion factor
 	float pmin;							// minimum pitch
@@ -731,7 +745,8 @@ private:
 	int dphi;							// phase increment
 	int invf;							// frequency complement
 	int pw;								// pulse width
-	int nphi,pccnt2;					// SetPhase aux variables
+	int pccnt2;							// SetPhase aux variable
+	std::atomic<int> nphi;				// SetPhase target phase
 	std::atomic<int> pccnt1;			// SetPhase sync counter
 	float prevout;						// previous output value
 	float pconv;						// pitch conversion factor
@@ -744,7 +759,7 @@ private:
  *
  * Control characteristic: `pitch` exponential.
  * Phase modulation input maps `int(-2^31 .. 2^31-1)` to `phase(-pi .. pi)`.
- * Enters dedicated LFO mode when `maxpitch < 0.0038 * smprate`, supporting `minpitch` down to `1e-7 * smprate`.
+ * Enters dedicated LFO mode when `maxpitch < 0.0019 * smprate`, supporting `minpitch` down to `1e-7 * smprate`.
  *
  * @note Uses C++11 `std::atomic` for SPSC thread safety between SetPhase() and Update()
  *       (safe on ARM64 / weak memory models). Non-copyable.
@@ -782,7 +797,8 @@ public:
 private:
 	int phi;							// phase accumulator
 	int dphi;							// phase increment
-	int nphi,pccnt2;					// SetPhase aux variables
+	int pccnt2;							// SetPhase aux variable
+	std::atomic<int> nphi;				// SetPhase target phase
 	std::atomic<int> pccnt1;			// SetPhase sync counter
 	int mode;							// mode (0:audio, 1:LFO)
 	float pconv;						// pitch conversion factor
