@@ -163,17 +163,33 @@ void AudioAnalysis::prespec(float* w, float* dw, float* rw, float* aic, int size
 //			dict[atom0[0..size-1] atom1[0..size-1] .. atom(atoms-1)[0..size-1]]
 //				!!!	NOTE: all atoms must have a L2-norm of 1 !!!
 // output:	weight[0..elements-1], idx[0..elements-1], residual data[0..size-1]			
-void AudioAnalysis::matchingpursuit(float* weight, int* idx, int elements,
-								float* dict, int atoms, float* data, int size)
+int AudioAnalysis::matchingpursuit_worksize(int atoms)
 {
+	return (atoms > 0) ? atoms : 0;
+}
+
+void AudioAnalysis::matchingpursuit(float* weight, int* idx, int elements,
+								float* dict, int atoms, float* data, int size,
+								float* work)
+{
+	if (atoms <= 0 || elements <= 0 || size <= 0) {return;}
 	int i,j;
-	float* m; m = new float[atoms];
+	float* m = work;
 	for (i=0; i<elements; i++) {
 		for (j=0; j<atoms; j++) {m[j] = BlkDsp::dotp(dict+j*size,data,size);}
 		idx[i] = BlkDsp::farthesti(m,0,atoms);
 		weight[i] = m[idx[i]];
 		BlkDsp::mac(data,dict+idx[i]*size,-weight[i],size);
 	}
+}
+
+void AudioAnalysis::matchingpursuit(float* weight, int* idx, int elements,
+								float* dict, int atoms, float* data, int size)
+{
+	int wsize = matchingpursuit_worksize(atoms);
+	if (wsize <= 0 || elements <= 0 || size <= 0) {return;}
+	float* m = new float[wsize];
+	matchingpursuit(weight, idx, elements, dict, atoms, data, size, m);
 	delete[] m;
 }
 
@@ -208,12 +224,24 @@ void AudioAnalysis::rcepstomagspec(float* d, int size)
 //			cofs = number of coefficients, sample rate fs, lowest(highest)
 //			analysis frequency fmin(fmax)
 // output:	MFCC c[0..cofs-1]
-void AudioAnalysis::spectomfcc(float* d, float* c, int size, int bands,
-							   int cofs, float fs, float fmax, float fmin)
+int AudioAnalysis::spectomfcc_iworksize(int bands)
 {
+	return (bands > 0) ? (bands + 2) : 0;
+}
+
+int AudioAnalysis::spectomfcc_fworksize(int bands)
+{
+	return (bands > 0) ? bands : 0;
+}
+
+void AudioAnalysis::spectomfcc(float* d, float* c, int size, int bands,
+							   int cofs, float fs, float fmax, float fmin,
+							   int* iwork, float* fwork)
+{
+	if (size <= 0 || bands <= 0 || cofs <= 0) {return;}
 	int i,j; float x,y;
-	int* b; b = new int[bands+2];
-	float* mspec; mspec = new float[bands];
+	int* b = iwork;
+	float* mspec = fwork;
 
 	// mel frequencies
 	float mello = logf(1.0f + fmin/700.0f); 
@@ -261,7 +289,17 @@ void AudioAnalysis::spectomfcc(float* d, float* c, int size, int bands,
 		}
 		c[i] = y;
 	}
+}
 
+void AudioAnalysis::spectomfcc(float* d, float* c, int size, int bands,
+							   int cofs, float fs, float fmax, float fmin)
+{
+	int iw = spectomfcc_iworksize(bands);
+	int fw = spectomfcc_fworksize(bands);
+	if (size <= 0 || iw <= 0 || fw <= 0 || cofs <= 0) {return;}
+	int* b = new int[iw];
+	float* mspec = new float[fw];
+	spectomfcc(d, c, size, bands, cofs, fs, fmax, fmin, b, mspec);
 	delete[] b; delete[] mspec;
 }
 
@@ -319,12 +357,28 @@ cpx AudioAnalysis::lpdurbin(double* a, double* k, float* rm, int order)
 // input:	data d[0..size-1], prediction coefficients a[0..order],
 //			block continuation data c[0..order-1]: zero fill for first call  
 // output:	data d[0..size-1], c[0..order-1] for next call with continuous data
+int AudioAnalysis::lpanalyze_worksize(int order)
+{
+	return (order > 0) ? (2 * order + 1) : 0;
+}
+
+void AudioAnalysis::lpanalyze(float* d, float* c, double* a, int size, int order,
+							  float* work)
+{
+	if (size <= 0 || order <= 0) {return;}
+	float* af = work;
+	float* fir_work = work + order + 1;
+	BlkDsp::dtof(af,a,order+1);
+	BlkDsp::fir(d, size, af, order, c, fir_work);
+}
+
 void AudioAnalysis::lpanalyze(float* d, float* c, double* a, int size, int order)
 {
-	float* af; af = new float[order+1];
-	BlkDsp::dtof(af,a,order+1);
-	BlkDsp::fir(d, size, af, order, c);
-	delete[] af;
+	int wsize = lpanalyze_worksize(order);
+	if (size <= 0 || wsize <= 0) {return;}
+	float* work = new float[wsize];
+	lpanalyze(d, c, a, size, order, work);
+	delete[] work;
 }
 
 // restore original signal from LPC residual using a direct form all-pole IIR filter
@@ -355,18 +409,23 @@ void AudioAnalysis::lplsynth(float* d, double* c, double* k, int size, int order
 	}
 }
 
-void AudioAnalysis::lplsynth(float* d, double* c, double* kstart, double* kend,
-							 int size, int order)
+int AudioAnalysis::lplsynth_worksize(int order)
 {
+	return (order > 0) ? (2 * order) : 0;
+}
+
+void AudioAnalysis::lplsynth(float* d, double* c, double* kstart, double* kend,
+							 int size, int order, double* work)
+{
+	if (size <= 0 || order <= 0) {return;}
 	int i,j; double x;
-	double* k; k = new double[order];
+	double* k = work;
 	if (size < 2) {
 		for (i=0; i<order; i++) {k[i] = 0.5*(kend[i] + kstart[i]);}
 		lplsynth(d,c,k,size,order);
-		delete[] k;
 		return;
 	}
-	double* kinc; kinc = new double[order];
+	double* kinc = work + order;
 	double scl = 1.0/static_cast<double>(size-1);
 	
 	for (i=0; i<order; i++) {
@@ -386,8 +445,16 @@ void AudioAnalysis::lplsynth(float* d, double* c, double* kstart, double* kend,
 		if (fabs(x) < static_cast<double>(ANTI_DENORMAL_FLOAT)) {x=0;}
 		c[0] = x; d[i] = static_cast<float>(x);	
 	}
+}
 
-	delete[] k; delete[] kinc;
+void AudioAnalysis::lplsynth(float* d, double* c, double* kstart, double* kend,
+							 int size, int order)
+{
+	int wsize = lplsynth_worksize(order);
+	if (size <= 0 || wsize <= 0) {return;}
+	double* work = new double[wsize];
+	lplsynth(d, c, kstart, kend, size, order, work);
+	delete[] work;
 }
 
 // calculate line spectral frequencies (LSFs) from even order LPC coefficients
@@ -396,13 +463,22 @@ void AudioAnalysis::lplsynth(float* d, double* c, double* kstart, double* kend,
 //					if at least fs/grid apart) 
 // output:	ascending line spectral frequencies f[0..order-1] relative to fs
 //			return false if frequencies are not separable on given grid
-bool AudioAnalysis::lpctolsf(float* f, double* a, int order, int grid)
+int AudioAnalysis::lpctolsf_worksize(int order, int grid)
 {
+	if (order < 2) {return 0;}
+	int horder = order / 2;
+	int g = BlkDsp::nexthipow2(__max(grid, horder + 1));
+	return 2 * g;
+}
+
+bool AudioAnalysis::lpctolsf(float* f, double* a, int order, int grid, float* work)
+{
+	if (order < 2) {return false;}
 	int i,j, horder = order/2;
 	grid = BlkDsp::nexthipow2(__max(grid,horder+1));
 	float x,y, scale = 0.5f/static_cast<float>(grid);
-	float* p; p = new float[grid];
-	float* q; q = new float[grid];
+	float* p = work;
+	float* q = work + grid;
 
 	// split predictor polynomial into complementary polynomials
 	p[horder] = 1.0f; q[horder] = -1.0f;  
@@ -468,11 +544,20 @@ bool AudioAnalysis::lpctolsf(float* f, double* a, int order, int grid)
 		i++;
 	}
 
-	// check validity of frequencies and clean up
-	delete[] p; delete[] q;
+	// check validity of frequencies
 	if (j < order) {return false;}
 	for (i=0; i<(order-1); i++) {if (f[i+1] <= f[i]) {return false;}}
 	return true;
+}
+
+bool AudioAnalysis::lpctolsf(float* f, double* a, int order, int grid)
+{
+	int wsize = lpctolsf_worksize(order, grid);
+	if (wsize <= 0) {return false;}
+	float* work = new float[wsize];
+	bool ok = lpctolsf(f, a, order, grid, work);
+	delete[] work;
+	return ok;
 }
 
 // restore original signal from LPC residual using LSFs with an IIR filter,
@@ -481,9 +566,16 @@ bool AudioAnalysis::lpctolsf(float* f, double* a, int order, int grid)
 //			fstart[0..order-1] and fend[0..order-1] respectively,
 //			block continuation data c[0..2*order]: zero fill for first call 
 // output:	data d[0..size-1], c[0..2*order] for next call with continuous data
-void AudioAnalysis::lpssynth(float* d, float* f, double* c, int size, int order)
+int AudioAnalysis::lpssynth_worksize(int order)
 {
-	double* a; a = new double[order];
+	return (order >= 2) ? (6 * order) : 0;
+}
+
+void AudioAnalysis::lpssynth(float* d, float* f, double* c, int size, int order,
+							 double* work)
+{
+	if (size <= 0 || order < 2) {return;}
+	double* a = work;
 	int i,j,k; double x,y,z,tmp;
 	
 	// calculate filter coefficients
@@ -505,20 +597,41 @@ void AudioAnalysis::lpssynth(float* d, float* f, double* c, int size, int order)
 		if (fabs(z) < static_cast<double>(ANTI_DENORMAL_FLOAT)) {z=0;}
 		c[0] = -0.5*z; d[k] = static_cast<float>(z);
 	}
-
-	delete[] a;
 }
-void AudioAnalysis::lpssynth(float* d, float* fstart, float* fend, double* c,
-							 int size, int order)
+
+void AudioAnalysis::lpssynth(float* d, float* f, double* c, int size, int order)
 {
-	int i,j,k, imax = 2*order; float* f;
+	if (size <= 0 || order < 2) {return;}
+	double* work = new double[order];
+	lpssynth(d, f, c, size, order, work);
+	delete[] work;
+}
+
+void AudioAnalysis::lpssynth(float* d, float* fstart, float* fend, double* c,
+							 int size, int order, double* work)
+{
+	if (size <= 0 || order < 2) {return;}
+	int i,j,k, imax = 2*order;
 	
-	// special case
+	// special case: compute midpoint coefficients directly into work
 	if (size < 2) {
-		f = new float[order];
-		for (i=0; i<order; i++) {f[i] = 0.5f*(fend[i] + fstart[i]);}
-		lpssynth(d,f,c,size,order);
-		delete[] f;
+		double x,y,z,tmp;
+		for (i=0; i<order; i++) {work[i] = -2.0*cos(M_PI*(fend[i] + fstart[i]));}
+		for (k=0; k<size; k++) {
+			x = y = c[0]; z=0; j=0;
+			for (i=1; i < imax; i+=4) {
+				tmp = c[i] + x*work[j]; c[i]=x;
+				z += tmp;
+				x += c[i+2]; c[i+2]=tmp;
+				tmp = c[i+1] + y*work[j+1]; c[i+1]=y;
+				z += tmp;
+				y += c[i+3]; c[i+3]=tmp;
+				j+=2;
+			}
+			z = static_cast<double>(d[k]) + z + x - y;
+			if (fabs(z) < static_cast<double>(ANTI_DENORMAL_FLOAT)) {z=0;}
+			c[0] = -0.5*z; d[k] = static_cast<float>(z);
+		}
 		return;
 	}
 
@@ -527,10 +640,10 @@ void AudioAnalysis::lpssynth(float* d, float* fstart, float* fend, double* c,
 	double x,y,z,tmp,scl;
 	
 	// calculate filter coefficients and increments
-	double* ar; ar = new double[order];
-	double* ai; ai = new double[order];
-	double* wr; wr = new double[order];
-	double* wi; wi = new double[order];
+	double* ar = work;
+	double* ai = work + order;
+	double* wr = work + 2*order;
+	double* wi = work + 3*order;
 	scl = 1.0/static_cast<double>(size-1);
 	for (i=0; i<order; i++) {
 		ar[i] = cos(2.0*M_PI*fstart[i]);
@@ -564,70 +677,73 @@ void AudioAnalysis::lpssynth(float* d, float* fstart, float* fend, double* c,
 		c[imax] = -0.5*z; d[k] = static_cast<float>(z);
 	}
 
-	delete[] ar; delete[] ai; delete[] wr; delete[] wi;
-
 #else
 
-	double t[4], tmp; int horder = order >> 1;
-	__m128d* ar = BlkDsp::sseallocm128d(horder);
-	__m128d* ai = BlkDsp::sseallocm128d(horder);
-	__m128d* wr = BlkDsp::sseallocm128d(horder);
-	__m128d* wi = BlkDsp::sseallocm128d(horder);
-	__m128d* cl = BlkDsp::sseallocm128d(order);
-	__m128d xy,z12,r1,r0,r2,r3,r4;
+	double t[4], tmp;
+	double* ar = work;
+	double* ai = work + order;
+	double* wr = work + 2*order;
+	double* wi = work + 3*order;
+	double* cl = work + 4*order;
+	__m128d xy,z12,r0,r1,r2,r3,r4;
 	
 	// calculate filter coefficients and increments
 	tmp = 1.0/static_cast<double>(size-1);
-	for (i=0,j=0; i<order; i+=2,j++) {
-		ar[j] = _mm_set_pd(2.0*cos(2.0*M_PI*fstart[i+1]) , 2.0*cos(2.0*M_PI*fstart[i]));
-		ai[j] = _mm_set_pd(2.0*sin(2.0*M_PI*fstart[i+1]) , 2.0*sin(2.0*M_PI*fstart[i]));
-		wr[j] = _mm_set_pd(cos(2.0*M_PI*(tmp*(fend[i+1]-fstart[i+1]))), 
-						   cos(2.0*M_PI*(tmp*(fend[i]-fstart[i])))		); 
-		wi[j] = _mm_set_pd(sin(2.0*M_PI*(tmp*(fend[i+1]-fstart[i+1]))), 
-						   sin(2.0*M_PI*(tmp*(fend[i]-fstart[i])))		);  
+	for (i=0; i<order; i+=2) {
+		_mm_storeu_pd(ar+i, _mm_set_pd(2.0*cos(2.0*M_PI*fstart[i+1]), 2.0*cos(2.0*M_PI*fstart[i])));
+		_mm_storeu_pd(ai+i, _mm_set_pd(2.0*sin(2.0*M_PI*fstart[i+1]), 2.0*sin(2.0*M_PI*fstart[i])));
+		_mm_storeu_pd(wr+i, _mm_set_pd(cos(2.0*M_PI*(tmp*(fend[i+1]-fstart[i+1]))),
+									   cos(2.0*M_PI*(tmp*(fend[i]-fstart[i])))));
+		_mm_storeu_pd(wi+i, _mm_set_pd(sin(2.0*M_PI*(tmp*(fend[i+1]-fstart[i+1]))),
+									   sin(2.0*M_PI*(tmp*(fend[i]-fstart[i])))));
 	}
 	
 	// process data
-	for (i=0,j=0; i<order; i++,j+=2) {cl[i] = _mm_loadu_pd(c+j); }
 	for (k=0; k<size; k++) {
 		tmp = static_cast<double>(d[k]);
 		xy = _mm_load1_pd(c+imax);
 		z12 = _mm_setzero_pd();
-		for (i=0,j=0; i<order; i+=2,j++) {
+		for (i=0,j=0; i<order; i+=2,j+=4) {
 			
 			// IIR filter
-			r0 = ar[j];
-			r4 = _mm_mul_pd(xy , r0);
-			r4 = _mm_sub_pd(cl[i] , r4);
-			cl[i] = xy;
-			xy = _mm_add_pd(xy , cl[i+1]);
-			cl[i+1] = r4;
-			z12 = _mm_add_pd(z12 , r4);
+			r0 = _mm_loadu_pd(ar+i);
+			r4 = _mm_mul_pd(xy, r0);
+			r4 = _mm_sub_pd(_mm_loadu_pd(c+j), r4);
+			_mm_storeu_pd(c+j, xy);
+			xy = _mm_add_pd(xy, _mm_loadu_pd(c+j+2));
+			_mm_storeu_pd(c+j+2, r4);
+			z12 = _mm_add_pd(z12, r4);
 			
 			// coefficient update
-			r2 = ai[j];
-			r1 = _mm_mul_pd(r0 , wr[j]);
-			r3 = _mm_mul_pd(r2 , wi[j]);
-			r0 = _mm_mul_pd(r0 , wi[j]);
-			r2 = _mm_mul_pd(r2 , wr[j]);
-			ar[j] = _mm_sub_pd(r1 , r3);
-			ai[j] = _mm_add_pd(r0 , r2);
+			r2 = _mm_loadu_pd(ai+i);
+			__m128d w_r = _mm_loadu_pd(wr+i);
+			__m128d w_i = _mm_loadu_pd(wi+i);
+			r1 = _mm_mul_pd(r0, w_r);
+			r3 = _mm_mul_pd(r2, w_i);
+			r0 = _mm_mul_pd(r0, w_i);
+			r2 = _mm_mul_pd(r2, w_r);
+			_mm_storeu_pd(ar+i, _mm_sub_pd(r1, r3));
+			_mm_storeu_pd(ai+i, _mm_add_pd(r0, r2));
 		}
-		_mm_storeu_pd(t , z12);
-		_mm_storeu_pd(t+2 , xy);
+		_mm_storeu_pd(t, z12);
+		_mm_storeu_pd(t+2, xy);
 		tmp += (t[0] + t[1] + t[2] - t[3]);
 		if (fabs(tmp) < static_cast<double>(ANTI_DENORMAL_FLOAT)) {tmp=0;}
 		c[imax] = -0.5*tmp; d[k] = static_cast<float>(tmp);
 	}
-	for (i=0,j=0; i<order; i++,j+=2) {_mm_storeu_pd(c+j , cl[i]);}
-	
-	BlkDsp::ssefree(ar);
-	BlkDsp::ssefree(ai);
-	BlkDsp::ssefree(wr);
-	BlkDsp::ssefree(wi);
-	BlkDsp::ssefree(cl);
+	(void)cl;
 
 #endif
+}
+
+void AudioAnalysis::lpssynth(float* d, float* fstart, float* fend, double* c,
+							 int size, int order)
+{
+	int wsize = lpssynth_worksize(order);
+	if (size <= 0 || wsize <= 0) {return;}
+	double* work = new double[wsize];
+	lpssynth(d, fstart, fend, c, size, order, work);
+	delete[] work;
 }
 
 //******************************************************************************
@@ -832,23 +948,35 @@ void AudioAnalysis::envelope(float* d, float* r, float &c, int size,
 // output:	[re,im]	= [fundamental frequency relative to fs, 
 //					   tonality measure (0 untuned..1 pure harmonic)]
 // note:	precision of "tonality" does not depend on a correct fundamental
-cpx AudioAnalysis::fundamental(float* d, int size, int type)
+int AudioAnalysis::fundamental_worksize(int size)
+{
+	if (size < 4) {return 0;}
+	int hsize = size >> 1;
+	int tsize = 1;
+	while (tsize < (2 * size)) {tsize <<= 1;}
+	return tsize + 2 * hsize;
+}
+
+cpx AudioAnalysis::fundamental(float* d, int size, int type, float* work)
 {
 	static const float clim = 0.5f;			// empirical: >50% correlation
 	static const float bslope = 0.1f;		// empirical: >0
 	static const float sclim = clim*clim;
-	int i,j,imax; float ns1,ns2,n,rmax,nmax,temp,bias,bdec,yin; cpx res;
+	cpx res = {0.0f, 0.0f};
+	if (size < 4) {return res;}
+	int i,j,imax; float ns1,ns2,n,rmax,nmax,temp,bias,bdec,yin;
 	int hsize = size>>1;
 	int tsize=1; while (tsize < (2*size)) {tsize<<=1;}
-	float* r; r = new float[tsize];
-	float* n1; n1 = new float[hsize];
-	float* n2; n2 = new float[hsize];
+	float* r = work;
+	float* n1 = work + tsize;
+	float* n2 = work + tsize + hsize;
 	
 	// fast biased autocorrelation via FFT
 	BlkDsp::copy(r,d,size); BlkDsp::facorr(r,size);	
 
 	// calculate normalization data
 	ns1=0; for (i=0; i<size; i++) {ns1 += (d[i]*d[i]);}
+	if (ns1 < FLT_MIN) {return res;}
 	ns2=ns1;
 	for (i=0; i<hsize; i++) {
 		n1[i] = ns1; n2[i] = ns2;
@@ -859,10 +987,13 @@ cpx AudioAnalysis::fundamental(float* d, int size, int type)
 	// beyond the first point of complete decorrelation, save a division
 	// by swapping normalization factors in comparisons
 	imax=1;
-	if (type < 3) {while ((r[imax]>=0) && (imax<hsize)) {imax++;}} //stepap (type != 3) -> (type < 3)
+	if (type < 3) {
+		while ((r[imax]>=0) && (imax<hsize)) {imax++;} //stepap (type != 3) -> (type < 3)
+		if (imax >= (hsize - 1)) {return res;}
+	}
 	rmax=0; nmax = 1.0f; i=imax;
 	if (type == 0) {					// McLeod/Wyvill
-		while (i<hsize) {		
+		while (i < (hsize - 1)) {		
 			if ((r[i] > 0) && (r[i]>r[i-1]) && (r[i]>=r[i+1])) {
 				temp = 0.25f*(r[i+1]-r[i-1]);
 				temp = r[i] - temp*temp/(0.5f*(r[i+1]+r[i-1]) - r[i]);
@@ -872,9 +1003,10 @@ cpx AudioAnalysis::fundamental(float* d, int size, int type)
 			}
 			else {i++;}
 		}
+		if (rmax <= 0.0f || imax >= (hsize - 1)) {return res;}
 	}
 	else if (type == 1) {				// Cauchy-Schwarz inequality
-		while (i<hsize) {
+		while (i < (hsize - 1)) {
 			if ((r[i] > 0) && (r[i]>r[i-1]) && (r[i]>=r[i+1])) {
 				temp = 0.25f*(r[i+1]-r[i-1]);
 				temp = r[i] - temp*temp/(0.5f*(r[i+1]+r[i-1]) - r[i]);
@@ -884,9 +1016,10 @@ cpx AudioAnalysis::fundamental(float* d, int size, int type)
 			}
 			else {i++;}
 		}
+		if (rmax <= 0.0f || imax >= (hsize - 1)) {return res;}
 	}
 	else if (type == 2) {				// biased Cauchy-Schwarz inequality
-		while (i<hsize) {
+		while (i < (hsize - 1)) {
 			if ((r[i] > 0) && (r[i]>r[i-1]) && (r[i]>=r[i+1])) {
 				temp = 0.25f*(r[i+1]-r[i-1]);
 				temp = r[i] - temp*temp/(0.5f*(r[i+1]+r[i-1]) - r[i]);
@@ -899,9 +1032,10 @@ cpx AudioAnalysis::fundamental(float* d, int size, int type)
 			}								
 			else {i++;}
 		}
+		if (rmax <= 0.0f || imax >= (hsize - 1)) {return res;}
 		bias = 1.0f; bdec = bslope/static_cast<float>(imax);
-		hsize = __min(hsize, i + static_cast<int>((1.0f-clim)*bias/bdec));
-		while (i<hsize) {
+		int bslim = __min(hsize - 1, i + static_cast<int>((1.0f-clim)*bias/bdec));
+		while (i < bslim) {
 			if ((r[i] > 0) && (r[i]>r[i-1]) && (r[i]>=r[i+1])) {
 				temp = 0.25f*(r[i+1]-r[i-1]);
 				temp = r[i] - temp*temp/(0.5f*(r[i+1]+r[i-1]) - r[i]);
@@ -911,6 +1045,7 @@ cpx AudioAnalysis::fundamental(float* d, int size, int type)
 			}
 			else {i++;}
 		}
+		if (imax >= (hsize - 1)) {return res;}
 	}
 	else {								// YIN (excl. step 6, see paper)
 		yin=0; n=1.0f; bias=0; bdec = 1.0f/static_cast<float>(hsize);
@@ -918,22 +1053,26 @@ cpx AudioAnalysis::fundamental(float* d, int size, int type)
 			bias += bdec;
 			temp = 1.0f+(0.5528f+(0.4624f*bias - 0.0152f)*bias)*bias;
 			r[j] = temp*(n1[j] + n2[j] - 2.0f*r[j]);
-			yin += r[j]; n1[j] = n*r[j]/yin; n += 1.0f; 
+			yin += r[j];
+			n1[j] = (yin >= FLT_MIN) ? (n*r[j]/yin) : 1.0f;
+			n += 1.0f; 
 		}
+		if (yin < FLT_MIN) {return res;}
 		n1[0]=1.0f;
-		hsize--;
-		while (i < hsize) {
+		int yinlim = hsize - 1;
+		while (i < yinlim) {
 			if ((n1[i]<n1[i-1]) && (n1[i]<=n1[i+1])) {
 				temp = 0.25f*(n1[i+1]-n1[i-1]);
 				temp = n1[i] - temp*temp/(0.5f*(n1[i+1]+n1[i-1]) - n1[i]);
 				if (nmax > temp) {
 					imax=i; nmax=temp;
-					if (nmax < 0.1f) {hsize = __min(hsize,1+imax+imax/5);}
+					if (nmax < 0.1f) {yinlim = __min(yinlim,1+imax+imax/5);}
 				}
 				i+=2;
 			}								
 			else {i++;}
 		}
+		if (imax >= (hsize - 1)) {return res;}
 	}
 
 	// obtain fundamental frequency and tonality measure by parabolic
@@ -957,7 +1096,19 @@ cpx AudioAnalysis::fundamental(float* d, int size, int type)
 	res.re = 1.0f/(res.re + static_cast<float>(imax));
 	res.im = __max(0,__min(1.0f,res.im));
 
-	delete[] n1; delete[] n2; delete[] r;
+	return res;
+}
+
+cpx AudioAnalysis::fundamental(float* d, int size, int type)
+{
+	int wsize = fundamental_worksize(size);
+	if (wsize <= 0) {
+		cpx zero = {0.0f, 0.0f};
+		return zero;
+	}
+	float* work = new float[wsize];
+	cpx res = fundamental(d, size, type, work);
+	delete[] work;
 	return res;
 }
 
@@ -1209,12 +1360,19 @@ float AudioAnalysis::transspec(float* d, float* c, int size)
 //									 -1 indicates new track
 //			tracks = updated number of tracks
 //			continuation data c[0..size]	
-void AudioAnalysis::mqtracks(int* trkidx, int* trklink, int& tracks,
-							 float* freq, float* amp, float* c, int size)
+int AudioAnalysis::mqtracks_worksize(int size)
 {
+	return (size >= 2) ? (size >> 1) : 0;
+}
+
+void AudioAnalysis::mqtracks(int* trkidx, int* trklink, int& tracks,
+							 float* freq, float* amp, float* c, int size,
+							 int* work)
+{
+	if (size < 2) {tracks = 0; return;}
 	int i,j,k,m,lo,hi,best,second, hsize = size>>1;
 	float f,fnexthigher,fsize,diff,temp;
-	int* ttrk; ttrk = new int[hsize];
+	int* ttrk = work;
 	float* tamp; tamp = c + hsize + 1;
 	BlkDsp::copy(tamp,amp,hsize);
 
@@ -1274,9 +1432,17 @@ void AudioAnalysis::mqtracks(int* trkidx, int* trklink, int& tracks,
 	}
 	for (i=0; i<k; i++) {c[i] = freq[trkidx[i]];}
 	
-	// clean up
 	tracks = k;
-	delete[] ttrk;
+}
+
+void AudioAnalysis::mqtracks(int* trkidx, int* trklink, int& tracks,
+							 float* freq, float* amp, float* c, int size)
+{
+	int wsize = mqtracks_worksize(size);
+	if (wsize <= 0) {tracks = 0; return;}
+	int* work = new int[wsize];
+	mqtracks(trkidx, trklink, tracks, freq, amp, c, size, work);
+	delete[] work;
 }
 
 //******************************************************************************

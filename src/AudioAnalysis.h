@@ -81,6 +81,29 @@ static void prespec(float* w, float* dw, float* rw, float* aic, int size);
 static void matchingpursuit(float* weight, int* idx, int elements,
 							float* dict, int atoms, float* data, int size);
 
+/**
+ * @brief Returns the required `float` workspace length for the real-time-safe matchingpursuit() overload.
+ * @param[in] atoms Number of atoms in the dictionary.
+ * @return Required number of `float` elements in @p work (`atoms`, or `0` if `atoms <= 0`).
+ */
+static int matchingpursuit_worksize(int atoms);
+
+/**
+ * @brief Real-time-safe Matching Pursuit using a caller-supplied scratch buffer (no heap allocation).
+ * @param[out]    weight   Atom weights `weight[0..elements-1]`.
+ * @param[out]    idx      Selected atom indices `idx[0..elements-1]`.
+ * @param[in]     elements Number of decomposition terms to extract.
+ * @param[in]     dict     Dictionary `dict[atoms * size]` with unit L2-norm atoms.
+ * @param[in]     atoms    Number of atoms in @p dict.
+ * @param[in,out] data     Input signal `data[0..size-1]`; overwritten with the residual.
+ * @param[in]     size     Signal and atom length.
+ * @param[out]    work     Caller-supplied scratch buffer of at least matchingpursuit_worksize(@p atoms) floats.
+ * @note Faster with both @p data and @p dict 16-byte aligned and @p size a multiple of 4.
+ */
+static void matchingpursuit(float* weight, int* idx, int elements,
+							float* dict, int atoms, float* data, int size,
+							float* work);
+
 /** @} */
 
 /** @name Cepstral Analysis
@@ -118,6 +141,38 @@ static void rcepstomagspec(float* d, int size);
  */
 static void spectomfcc(float* d, float* c, int size, int bands=23, int cofs=13,
 					   float fs=44100, float fmax=8000, float fmin=64);
+
+/**
+ * @brief Returns the required `int` workspace length for the real-time-safe spectomfcc() overload.
+ * @param[in] bands Number of Mel filter bands.
+ * @return Required number of `int` elements in @p iwork (`bands + 2`, or `0` if `bands <= 0`).
+ */
+static int spectomfcc_iworksize(int bands);
+
+/**
+ * @brief Returns the required `float` workspace length for the real-time-safe spectomfcc() overload.
+ * @param[in] bands Number of Mel filter bands.
+ * @return Required number of `float` elements in @p fwork (`bands`, or `0` if `bands <= 0`).
+ */
+static int spectomfcc_fworksize(int bands);
+
+/**
+ * @brief Real-time-safe MFCC computation using caller-supplied scratch buffers (no heap allocation).
+ * @param[in]  d     Lower-half power or magnitude spectrum `d[0..size]`.
+ * @param[out] c     Computed MFCC vector `c[0..cofs-1]`.
+ * @param[in]  size  Spectrum half-size (highest bin index).
+ * @param[in]  bands Number of Mel filter bands.
+ * @param[in]  cofs  Number of cepstral coefficients to output.
+ * @param[in]  fs    Sample rate in Hz.
+ * @param[in]  fmax  Highest analysis frequency in Hz.
+ * @param[in]  fmin  Lowest analysis frequency in Hz.
+ * @param[out] iwork Caller-supplied integer scratch buffer of at least spectomfcc_iworksize(@p bands) ints.
+ * @param[out] fwork Caller-supplied float scratch buffer of at least spectomfcc_fworksize(@p bands) floats.
+ * @note Typical frame setup: 25 ms duration, 50% overlap, Hamming window.
+ */
+static void spectomfcc(float* d, float* c, int size, int bands, int cofs,
+					   float fs, float fmax, float fmin,
+					   int* iwork, float* fwork);
 
 /** @} */
 
@@ -160,6 +215,25 @@ static cpx lpdurbin(double* a, double* k, float* rm, int order);
 static void lpanalyze(float* d, float* c, double* a, int size, int order);
 
 /**
+ * @brief Returns the required `float` workspace length for the real-time-safe lpanalyze() overload.
+ * @param[in] order Predictor order.
+ * @return Required number of `float` elements in @p work (`2 * order + 1`, or `0` if `order <= 0`).
+ */
+static int lpanalyze_worksize(int order);
+
+/**
+ * @brief Real-time-safe LPC residual analysis using a caller-supplied scratch buffer (no heap allocation).
+ * @param[in,out] d     Input signal `d[0..size-1]`; overwritten with the residual signal.
+ * @param[in,out] c     Block continuation data `c[0..order-1]` (zero-initialize before the first call).
+ * @param[in]     a     Linear prediction coefficients `a[0..order]`.
+ * @param[in]     size  Number of samples.
+ * @param[in]     order Predictor order.
+ * @param[out]    work  Caller-supplied scratch buffer of at least lpanalyze_worksize(@p order) floats.
+ */
+static void lpanalyze(float* d, float* c, double* a, int size, int order,
+					  float* work);
+
+/**
  * @brief Restores the original signal from an LPC residual using a direct-form all-pole IIR filter.
  * @param[in,out] d     Input LPC residual `d[0..size-1]`; overwritten with the reconstructed signal.
  * @param[in,out] c     Block continuation data `c[0..order-1]` (zero-initialize before the first call).
@@ -195,6 +269,27 @@ static void lplsynth(float* d, double* c, double* kstart, double* kend,
 					 int size, int order);
 
 /**
+ * @brief Returns the required `double` workspace length for the real-time-safe gliding lplsynth() overload.
+ * @param[in] order Predictor order.
+ * @return Required number of `double` elements in @p work (`2 * order`, or `0` if `order <= 0`).
+ */
+static int lplsynth_worksize(int order);
+
+/**
+ * @brief Real-time-safe gliding lattice LPC synthesis using a caller-supplied scratch buffer (no heap allocation).
+ * @param[in,out] d      Input LPC residual `d[0..size-1]`; overwritten with the reconstructed signal.
+ * @param[in,out] c      Block continuation data `c[0..order-1]` (zero-initialize before the first call).
+ * @param[in]     kstart Reflection coefficients `kstart[0..order-1]` at `d[0]`.
+ * @param[in]     kend   Reflection coefficients `kend[0..order-1]` at `d[size-1]`.
+ * @param[in]     size   Number of samples.
+ * @param[in]     order  Predictor order.
+ * @param[out]    work   Caller-supplied scratch buffer of at least lplsynth_worksize(@p order) doubles.
+ * @note Anti-denormal scheme sets output elements with `|value| < 1e-15` to zero.
+ */
+static void lplsynth(float* d, double* c, double* kstart, double* kend,
+					 int size, int order, double* work);
+
+/**
  * @brief Converts even-order LPC coefficients to ascending Line Spectral Frequencies (LSFs).
  * @param[out] f     Ascending LSFs `f[0..order-1]` as fractions of the sample rate.
  * @param[in]  a     Linear prediction coefficients `a[0..order]`.
@@ -204,6 +299,26 @@ static void lplsynth(float* d, double* c, double* kstart, double* kend,
  * @note Frequencies can be separated if they are at least `2 * fs / grid` apart.
  */
 static bool lpctolsf(float* f, double* a, int order, int grid = 1024); 
+
+/**
+ * @brief Returns the required `float` workspace length for the real-time-safe lpctolsf() overload.
+ * @param[in] order Even predictor order.
+ * @param[in] grid  Search grid size (default: 1024).
+ * @return Required number of `float` elements in @p work (`2 * nexthipow2(max(grid, order/2 + 1))`, or `0` if `order < 2`).
+ */
+static int lpctolsf_worksize(int order, int grid = 1024);
+
+/**
+ * @brief Real-time-safe conversion of even-order LPC coefficients to ascending LSFs (no heap allocation).
+ * @param[out] f     Ascending LSFs `f[0..order-1]` as fractions of the sample rate.
+ * @param[in]  a     Linear prediction coefficients `a[0..order]`.
+ * @param[in]  order Even predictor order.
+ * @param[in]  grid  Number of search grid bins (power of 2 larger than `4 * order + 4`).
+ * @param[out] work  Caller-supplied scratch buffer of at least lpctolsf_worksize(@p order, @p grid) floats.
+ * @return @c true on success, or @c false if frequencies cannot be separated on the given grid.
+ * @note Frequencies can be separated if they are at least `2 * fs / grid` apart.
+ */
+static bool lpctolsf(float* f, double* a, int order, int grid, float* work);
 
 /**
  * @brief Restores the original signal from an even-order LPC residual using static LSFs.
@@ -228,6 +343,41 @@ static void lpssynth(float* d, float* f, double* c, int size, int order);
  */
 static void lpssynth(float* d, float* fstart, float* fend, double* c,
 					 int size, int order);
+
+/**
+ * @brief Returns the required `double` workspace length for the real-time-safe lpssynth() overloads.
+ * @param[in] order Even predictor order.
+ * @return Required number of `double` elements in @p work (`6 * order`, or `0` if `order < 2`).
+ * @note Covers both static and gliding lpssynth() overloads across scalar and SSE2 builds with no alignment constraints.
+ */
+static int lpssynth_worksize(int order);
+
+/**
+ * @brief Real-time-safe static LSF LPC synthesis using a caller-supplied scratch buffer (no heap allocation).
+ * @param[in,out] d     Input LPC residual `d[0..size-1]`; overwritten with the reconstructed signal.
+ * @param[in]     f     Line spectral frequencies `f[0..order-1]`.
+ * @param[in,out] c     Block continuation data `c[0..2*order]` (zero-initialize before the first call).
+ * @param[in]     size  Number of samples.
+ * @param[in]     order Even predictor order.
+ * @param[out]    work  Caller-supplied scratch buffer of at least lpssynth_worksize(@p order) doubles (minimum `order` doubles).
+ * @note Anti-denormal scheme sets output elements with `|value| < 1e-15` to zero.
+ */
+static void lpssynth(float* d, float* f, double* c, int size, int order,
+					 double* work);
+
+/**
+ * @brief Real-time-safe gliding LSF LPC synthesis using a caller-supplied scratch buffer (no heap allocation).
+ * @param[in,out] d      Input LPC residual `d[0..size-1]`; overwritten with the reconstructed signal.
+ * @param[in]     fstart Line spectral frequencies `fstart[0..order-1]` at `d[0]`.
+ * @param[in]     fend   Line spectral frequencies `fend[0..order-1]` at `d[size-1]`.
+ * @param[in,out] c      Block continuation data `c[0..2*order]` (zero-initialize before the first call).
+ * @param[in]     size   Number of samples.
+ * @param[in]     order  Even predictor order.
+ * @param[out]    work   Caller-supplied scratch buffer of at least lpssynth_worksize(@p order) doubles.
+ * @note Anti-denormal scheme sets output elements with `|value| < 1e-15` to zero.
+ */
+static void lpssynth(float* d, float* fstart, float* fend, double* c,
+					 int size, int order, double* work);
 
 /** @} */
 
@@ -314,6 +464,25 @@ static void oldenvelope(float* d, float* r, float &c, int size,
  * @note Accuracy of the tonality measure does not depend on a correct fundamental estimate.
  */
 static cpx fundamental(float* d, int size, int type=2);
+
+/**
+ * @brief Returns the required `float` workspace length for the real-time-safe fundamental() overload.
+ * @param[in] size Number of input samples.
+ * @return Required number of `float` elements in @p work (`nexthipow2(2 * size) + 2 * (size / 2)`, or `0` if `size < 4`).
+ */
+static int fundamental_worksize(int size);
+
+/**
+ * @brief Real-time-safe fundamental frequency (F0) and tonality detector using a caller-supplied scratch buffer (no heap allocation).
+ * @param[in]  d    Input audio signal `d[0..size-1]`.
+ * @param[in]  size Number of samples.
+ * @param[in]  type Normalization scheme (`0` McLeod/Wyvill, `1` Cauchy-Schwarz, `2` biased Cauchy-Schwarz, `3` YIN).
+ * @param[out] work Caller-supplied scratch buffer of at least fundamental_worksize(@p size) floats.
+ * @return `cpx` where `re` is the fundamental frequency as a fraction of the sample rate and
+ *         `im` is the tonality measure in `0..1.0f` (`{0, 0}` on silent, DC-only, or tiny buffers).
+ * @note Accuracy of the tonality measure does not depend on a correct fundamental estimate.
+ */
+static cpx fundamental(float* d, int size, int type, float* work);
 
 /**
  * @brief Verifies an estimated fundamental frequency against a high-resolution peak spectrum.
@@ -425,6 +594,29 @@ static float transspec(float* d, float* c, int size);
  */
 static void mqtracks(	int* trkidx, int* trklink, int& tracks,
 						float* freq, float* amp, float* c, int size	);
+
+/**
+ * @brief Returns the required `int` workspace length for the real-time-safe mqtracks() overload.
+ * @param[in] size Spectrum length.
+ * @return Required number of `int` elements in @p work (`size / 2`, or `0` if `size < 2`).
+ */
+static int mqtracks_worksize(int size);
+
+/**
+ * @brief Real-time-safe McAulay-Quatieri sinusoidal partial tracker using a caller-supplied scratch buffer (no heap allocation).
+ * @param[out]    trkidx  Bin indices `trkidx[0..tracks-1]` into @p freq and @p amp.
+ * @param[out]    trklink Track linkage `trklink[0..tracks-1]` (`-1` for newly born tracks).
+ * @param[in,out] tracks  Number of active tracks (initialize to `0` before the first call; updated on return).
+ * @param[in]     freq    Reassigned frequencies `freq[0..size-1]` obtained from spec().
+ * @param[in]     amp     Reassigned amplitudes `amp[0..size-1]` obtained from spec().
+ * @param[in,out] c       Continuation data `c[0..size]` (zero-initialize before the first call).
+ * @param[in]     size    Spectrum length.
+ * @param[out]    work    Caller-supplied integer scratch buffer of at least mqtracks_worksize(@p size) ints.
+ * @note Maximum possible tracks is `size / 2`; allocate at least `size / 2` entries for @p trkidx and @p trklink.
+ */
+static void mqtracks(	int* trkidx, int* trklink, int& tracks,
+						float* freq, float* amp, float* c, int size,
+						int* work	);
 
 /** @} */
 
