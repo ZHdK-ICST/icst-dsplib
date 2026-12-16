@@ -239,6 +239,180 @@ void test_blkdsp() {
     std::printf("[PASS] BlkDsp + CircBuffer\n");
 }
 
+void test_blkdsp_wave1() {
+    // 1. BlkDsp::delay: cp wrap-around when x + size == n
+    {
+        float d[4] = {}, c[4] = {};
+        int cp = 0;
+        float b1[4] = {1.0f, 2.0f, 3.0f, 4.0f};
+        float b2[4] = {5.0f, 6.0f, 7.0f, 8.0f};
+        BlkDsp::delay(d, b1, 4, c, cp, 4);
+        CHECK(cp == 0);
+        for (int i = 0; i < 4; ++i) {
+            CHECK(d[i] == 0.0f);
+        }
+        BlkDsp::delay(d, b2, 4, c, cp, 4);
+        CHECK(cp == 0);
+        for (int i = 0; i < 4; ++i) {
+            CHECK(d[i] == b1[i]);
+        }
+
+        float d8[4] = {}, c8[8] = {};
+        int cp8 = 0;
+        float in8[4][4] = {
+            {1.0f, 2.0f, 3.0f, 4.0f},
+            {5.0f, 6.0f, 7.0f, 8.0f},
+            {9.0f, 10.0f, 11.0f, 12.0f},
+            {13.0f, 14.0f, 15.0f, 16.0f}
+        };
+        BlkDsp::delay(d8, in8[0], 4, c8, cp8, 8);
+        BlkDsp::delay(d8, in8[1], 4, c8, cp8, 8);
+        CHECK(cp8 == 0);
+        BlkDsp::delay(d8, in8[2], 4, c8, cp8, 8);
+        for (int i = 0; i < 4; ++i) { CHECK(d8[i] == in8[0][i]); }
+        BlkDsp::delay(d8, in8[3], 4, c8, cp8, 8);
+        for (int i = 0; i < 4; ++i) { CHECK(d8[i] == in8[1][i]); }
+    }
+
+    // 2. CircBuffer: guards, sentinel off-by-one, ReadPassive wraparound & bounds
+    {
+        CircBuffer cb0(0);
+        float tmp[4] = {1.0f, 2.0f, 3.0f, 4.0f};
+        CHECK(cb0.GetReadSize() == 0);
+        CHECK(cb0.GetWriteSize() == 0);
+        CHECK(!cb0.Write(tmp, 1));
+        CHECK(!cb0.Read(tmp, 1));
+        CHECK(!cb0.ReadPassive(tmp, 1, 0));
+        CHECK(cb0.Write(nullptr, 0));
+        CHECK(cb0.Read(nullptr, 0));
+        CHECK(cb0.ReadPassive(nullptr, 0, 0));
+
+        CircBuffer cb(8);
+        CHECK(!cb.Write(tmp, -1));
+        CHECK(!cb.Read(tmp, -1));
+        CHECK(!cb.ReadPassive(tmp, -1, 0));
+
+        float buf9[9] = {1, 2, 3, 4, 5, 6, 7, 8, 9};
+        float buf8[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+        float buf100[100] = {};
+        CHECK(!cb.Write(buf9, 9));
+        CHECK(cb.Write(buf8, 8));
+        CHECK(cb.GetReadSize() == 8);
+        CHECK(cb.GetWriteSize() == 0);
+        CHECK(!cb.Write(buf8, 1));
+        CHECK(!cb.Write(buf100, 100));
+        CHECK(!cb.Read(buf9, 9));
+
+        // Non-wrap sentinel check: rptr=5, wptr=0 -> GetWriteSize() == 4
+        CircBuffer cb_nw(8);
+        CHECK(cb_nw.Write(buf8, 5));
+        float r5[5] = {};
+        CHECK(cb_nw.Read(r5, 5));
+        CHECK(cb_nw.Write(buf8, 4)); // wptr wraps to 0 (5+4=9 -> 0)
+        CHECK(cb_nw.GetWriteSize() == 4);
+        CHECK(!cb_nw.Write(buf8, 5));
+
+        // ReadPassive wraparound + bounds: rptr=7, wptr=5 on bsize=9
+        CircBuffer cb2(8);
+        CHECK(cb2.Write(buf8, 7));
+        float r7[7] = {};
+        CHECK(cb2.Read(r7, 7));
+        float vals[7] = {10, 20, 30, 40, 50, 60, 70};
+        CHECK(cb2.Write(vals, 7));
+        CHECK(cb2.GetReadSize() == 7 && cb2.GetWriteSize() == 1);
+
+        float peek[3] = {};
+        CHECK(cb2.ReadPassive(peek, 2, 3));
+        CHECK(peek[0] == 40.0f && peek[1] == 50.0f);
+        CHECK(cb2.ReadPassive(peek, 3, 1));
+        CHECK(peek[0] == 20.0f && peek[1] == 30.0f && peek[2] == 40.0f);
+        CHECK(cb2.ReadPassive(peek, 1, -1));
+        CHECK(!cb2.ReadPassive(peek, 1, -2));
+        CHECK(!cb2.ReadPassive(peek, 1, 7));
+        CHECK(!cb2.ReadPassive(peek, 2, 6));
+        CHECK(!cb2.ReadPassive(peek, 1, INT_MAX));
+        CHECK(!cb2.ReadPassive(peek, 1, INT_MIN));
+    }
+
+    // 3. BlkDsp::med3: size == 1 must not touch d[1], size <= 0 is no-op
+    {
+        float guard_buf[2] = {5.0f, 999.0f};
+        float c1[2] = {1.0f, 2.0f};
+        BlkDsp::med3(guard_buf, 1, c1);
+        CHECK(guard_buf[1] == 999.0f);
+        BlkDsp::med3(nullptr, 0, c1);
+
+        std::vector<float> blk = {1.0f, 100.0f, 3.0f, 2.0f, 50.0f, 4.0f};
+        std::vector<float> sbs = blk;
+        float cb[2] = {0.5f, 1.5f}, cs[2] = {0.5f, 1.5f};
+        BlkDsp::med3(blk.data(), 6, cb);
+        for (int i = 0; i < 6; ++i) {
+            BlkDsp::med3(sbs.data() + i, 1, cs);
+            CHECK(std::fabs(blk[i] - sbs[i]) < 1e-6f);
+        }
+        CHECK(std::fabs(cb[0] - cs[0]) < 1e-6f && std::fabs(cb[1] - cs[1]) < 1e-6f);
+    }
+
+    // 4. BlkDsp::biquad: size <= 0 guard; iir1/viir1/biquad thread_local RNG
+    {
+        double ba[3] = {1.0, -0.5, 0.0};
+        double bb[3] = {0.5, 0.0, 0.0};
+        double bc[2] = {1.25, -0.75};
+        BlkDsp::biquad(nullptr, 0, ba, bb, bc);
+        BlkDsp::biquad(nullptr, -2, ba, bb, bc);
+        CHECK(bc[0] == 1.25 && bc[1] == -0.75);
+
+        auto worker = [&]() {
+            float a1[2] = {1.0f, -0.5f}, b1[2] = {0.5f, 0.0f};
+            float ae[2] = {1.0f, -0.4f}, be[2] = {0.6f, 0.0f};
+            double qa[3] = {1.0, -0.5, 0.0}, qb[3] = {0.5, 0.0, 0.0};
+            for (int it = 0; it < 50; ++it) {
+                std::vector<float> d1(64, 1.0f), d2(64, 1.0f), d3(64, 1.0f);
+                float c1[1] = {0.0f}, c2[1] = {0.0f};
+                double qc[2] = {0.0, 0.0};
+                BlkDsp::iir1(d1.data(), 64, a1, b1, c1);
+                BlkDsp::viir1(d2.data(), 64, a1, ae, b1, be, c2);
+                BlkDsp::biquad(d3.data(), 64, qa, qb, qc);
+                CHECK(all_finite(d1) && all_finite(d2) && all_finite(d3));
+            }
+        };
+        std::thread t1(worker), t2(worker);
+        t1.join();
+        t2.join();
+    }
+
+    // 5. BlkDsp::realtocpx & select: NULL pointer combinations
+    {
+        float cpxbuf[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+        BlkDsp::realtocpx(cpxbuf, nullptr, nullptr, 4);
+        for (float v : cpxbuf) { CHECK(v == 0.0f); }
+        float re[4] = {1, 2, 3, 4}, im[4] = {5, 6, 7, 8};
+        BlkDsp::realtocpx(cpxbuf, re, nullptr, 4);
+        CHECK(cpxbuf[0] == 1.0f && cpxbuf[1] == 0.0f && cpxbuf[6] == 4.0f && cpxbuf[7] == 0.0f);
+        BlkDsp::realtocpx(cpxbuf, nullptr, im, 4);
+        CHECK(cpxbuf[0] == 0.0f && cpxbuf[1] == 5.0f && cpxbuf[6] == 0.0f && cpxbuf[7] == 8.0f);
+        BlkDsp::realtocpx(cpxbuf, re, im, 4);
+        CHECK(cpxbuf[0] == 1.0f && cpxbuf[1] == 5.0f && cpxbuf[6] == 4.0f && cpxbuf[7] == 8.0f);
+        BlkDsp::realtocpx(nullptr, nullptr, nullptr, 0);
+
+        float sd[4] = {10, 20, 30, 40};
+        float sel[4] = {1, -1, 1, -1};
+        float sa[4] = {}, sb[4] = {};
+        int ia[4] = {}, ib[4] = {};
+        CHECK(BlkDsp::select(sd, sel, nullptr, nullptr, nullptr, nullptr, 4) == 2);
+        CHECK(BlkDsp::select(sd, sel, nullptr, sb, nullptr, nullptr, 4) == 2);
+        CHECK(BlkDsp::select(sd, sel, sa, sb, ia, nullptr, 4) == 2);
+        CHECK(sa[0] == 10.0f && sa[1] == 30.0f && sb[0] == 20.0f && sb[1] == 40.0f);
+        CHECK(ia[0] == 0 && ia[1] == 2);
+        CHECK(BlkDsp::select(sd, sel, nullptr, sb, ia, nullptr, 4) == 2);
+        CHECK(BlkDsp::select(sd, sel, sa, nullptr, nullptr, ib, 4) == 2);
+        CHECK(BlkDsp::select(sd, sel, sa, sb, ia, ib, 4) == 2);
+        CHECK(ib[0] == 1 && ib[1] == 3);
+    }
+
+    std::printf("[PASS] BlkDsp Wave 1 regression tests\n");
+}
+
 void test_specmath() {
     // 1. Fast approximations within documented accuracy bounds
     CHECK(std::fabs(SpecMath::fexp(1.0f) - std::exp(1.0f)) < 1e-4f);
@@ -1605,6 +1779,7 @@ void test_audioanalysis_wave1() {
 
 int main() {
     test_blkdsp();
+    test_blkdsp_wave1();
     test_specmath();
     test_audiosynth();
     test_audiosynth_wave1();

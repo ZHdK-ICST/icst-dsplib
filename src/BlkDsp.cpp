@@ -4401,8 +4401,10 @@ void BlkDsp::cpxim(float* im, float* d, int size) {deinterleave(im,d,size,2,1);}
 // if re=NULL: 0 -> Re(d), if im=NULL: 0 -> Im(d)   											
 void BlkDsp::realtocpx(float* d, float* re,	float* im, int size)
 {
+	if (size <= 0) {return;}
 	int i,j = 2*(size-1);
-	if (!im) {for (i=size-1; i>=0; i--,j-=2) {d[j]=re[i]; d[j+1]=0;}}
+	if (!re && !im) {for (i=size-1; i>=0; i--,j-=2) {d[j]=0; d[j+1]=0;}}
+	else if (!im) {for (i=size-1; i>=0; i--,j-=2) {d[j]=re[i]; d[j+1]=0;}}
 	else if (!re) {for (i=size-1; i>=0; i--,j-=2) {d[j]=0; d[j+1]=im[i];}}
 	else {for (i=size-1; i>=0; i--,j-=2) {d[j]=re[i]; d[j+1]=im[i];}}
 }
@@ -5076,45 +5078,27 @@ int BlkDsp::select(float* d, float* sel, float* a, float* b,
 				   int* aidx, int* bidx, int size			)
 {
 	int i, j=0, k=0;
-	if (b) {
-		if ((a != NULL) && (aidx != NULL)) {
-			for (i=0; i<size; i++) {
-				if (sel[i] > 0) {a[j] = d[i]; aidx[j] = i; j++;}
-				else {b[k] = d[i]; bidx[k] = i; k++;} 
-			}
+	if ((a != NULL) && (b != NULL) && (aidx != NULL) && (bidx != NULL)) {
+		for (i=0; i<size; i++) {
+			if (sel[i] > 0) {a[j] = d[i]; aidx[j] = i; j++;}
+			else {b[k] = d[i]; bidx[k] = i; k++;}
 		}
-		else {
-			if (a) {
-				for (i=0; i<size; i++) {
-					if (sel[i] > 0) {a[j] = d[i]; j++;}
-					else {b[k] = d[i]; k++;} 
-				}
-			}
-			else {
-				for (i=0; i<size; i++) {
-					if (sel[i] > 0) {aidx[j] = i; j++;}
-					else {bidx[k] = i; k++;} 
-				}	
-			}	
-		}
+		return j;
 	}
-	else {
-		if ((a != NULL) && (aidx != NULL)) {
-			for (i=0; i<size; i++) {
-				if (sel[i] > 0) {a[j] = d[i]; aidx[j] = i; j++;}
-			}
+	const bool write_a = (a != NULL);
+	const bool write_b = (a != NULL) && (b != NULL);
+	const bool write_aidx = (aidx != NULL);
+	const bool write_bidx = (b != NULL) && (aidx != NULL) && (bidx != NULL);
+	for (i=0; i<size; i++) {
+		if (sel[i] > 0) {
+			if (write_a) {a[j] = d[i];}
+			if (write_aidx) {aidx[j] = i;}
+			j++;
 		}
 		else {
-			if (a) {
-				for (i=0; i<size; i++) {
-					if (sel[i] > 0) {a[j] = d[i]; j++;}
-				}
-			}
-			else {
-				for (i=0; i<size; i++) {
-					if (sel[i] > 0) {aidx[j] = i; j++;}
-				}	
-			}
+			if (write_b) {b[k] = d[i];}
+			if (write_bidx) {bidx[k] = i;}
+			k++;
 		}
 	}
 	return j;
@@ -5587,6 +5571,7 @@ void BlkDsp::delay(float* d, float* r, int size, float* c, int& cp, int n)
 			memcpy(d+z,c,y*sizeof(float));
 			memcpy(c,r+z,y*sizeof(float));
 		}
+		if (y == n) {y = 0;}
 		cp = y;
 	}
 }
@@ -5711,9 +5696,8 @@ void BlkDsp::iir(float* d, int size, double* a, int order, double* c)
 // c[0]: continuation data (init:0)
 void BlkDsp::iir1(float* d, int size, float* a, float* b, float* c)
 {
-	// anti-denormal RNG, thread-safe in practice as occasionally overwriting
-	// x by another call is harmless and write to int is atomic
-	static unsigned int x = 1;
+	// anti-denormal RNG, per-thread state
+	thread_local unsigned int x = 1;
 	union {float ftmp; unsigned int uitmp;};
 	x = 663608941*x;
 	uitmp = (x >> 9) | 0x40000000;
@@ -5756,9 +5740,8 @@ void BlkDsp::iir1(float* d, int size, float* a, float* b, float* c)
 void BlkDsp::viir1(float* d, int size, float* as, float* ae,
 				   float* bs, float* be, float* c)
 {
-	// anti-denormal RNG, thread-safe in practice as occasionally overwriting
-	// x by another call is harmless and write to int is atomic
-	static unsigned int x = 1;
+	// anti-denormal RNG, per-thread state
+	thread_local unsigned int x = 1;
 	union {float ftmp; unsigned int uitmp;};
 	x = 663608941*x;
 	uitmp = (x >> 9) | 0x40000000;
@@ -5795,9 +5778,9 @@ void BlkDsp::viir1(float* d, int size, float* as, float* ae,
 //		filter structures (Chamberlin, Gold-Rader) are strongly recommended 
 void BlkDsp::biquad(float* d, int size, double* a, double* b, double* c)
 {
-	// anti-denormal RNG, thread-safe in practice as occasionally overwriting
-	// z by another call is harmless and write to int is atomic
-	static unsigned int z = 1;
+	if (size <= 0) {return;}
+	// anti-denormal RNG, per-thread state
+	thread_local unsigned int z = 1;
 	union {float ftmp; unsigned int uitmp;};
 	z = 663608941*z;
 	uitmp = (z >> 9) | 0x40000000;
@@ -5838,6 +5821,7 @@ void BlkDsp::biquad(float* d, int size, double* a, double* b, double* c)
 // c[0..1]: continuation data (init:0)
 void BlkDsp::med3(float* d, int size, float* c)
 {
+	if (size <= 0) {return;}
 	int i; float x,t0,t1;							
 	if (size == 1) {t0 = c[1];} else {t0 = d[size-2];}
 	t1 = d[size-1]; 
@@ -5886,9 +5870,11 @@ void BlkDsp::med3(float* d, int size, float* c)
 		i--;
 	}
 #endif
-	x = d[1]-c[1];
-	if (x*(c[1]-d[0]) >= 0) {d[1] = c[1];}
-	else if (x*(d[0]-d[1]) < 0) {d[1] = d[0];}
+	if (size > 1) {
+		x = d[1]-c[1];
+		if (x*(c[1]-d[0]) >= 0) {d[1] = c[1];}
+		else if (x*(d[0]-d[1]) < 0) {d[1] = d[0];}
+	}
 	x = d[0]-c[0];
 	if (x*(c[0]-c[1]) >= 0) {d[0] = c[0];}
 	else if (x*(c[1]-d[0]) < 0) {d[0] = c[1];}
@@ -7609,20 +7595,26 @@ void CircBuffer::Reset()
 // write n elements
 bool CircBuffer::Write(float* d, int n)
 {
+	if (n < 0) {return false;}
+	if (n == 0) {return true;}
+	if (bsize <= 1 || n > GetWriteSize()) {return false;}
 	int nwptr = wptr + n;
 	if (nwptr < bsize) {
-		if ((rptr > wptr) && (rptr < nwptr)) {return false;}
+		if ((rptr > wptr) && (rptr <= nwptr)) {return false;}
 		else {
-			memcpy(data+wptr,d,n*sizeof(float));
+			memcpy(data+wptr,d,static_cast<size_t>(n)*sizeof(float));
 			wptr = nwptr;
 		}
 	}
 	else {
 		nwptr -= bsize;
-		if ((rptr > wptr) || (rptr < nwptr)) {return false;}
+		if ((rptr > wptr) || (rptr <= nwptr)) {return false;}
 		else {
-			memcpy(data+wptr,d,(bsize-wptr)*sizeof(float));
-			memcpy(data,d+(bsize-wptr),nwptr*sizeof(float));
+			int first = bsize - wptr;
+			memcpy(data+wptr,d,static_cast<size_t>(first)*sizeof(float));
+			if (nwptr > 0) {
+				memcpy(data,d+first,static_cast<size_t>(nwptr)*sizeof(float));
+			}
 			wptr = nwptr;
 		}
 	}
@@ -7632,11 +7624,14 @@ bool CircBuffer::Write(float* d, int n)
 // read n elements
 bool CircBuffer::Read(float* d, int n)
 {
+	if (n < 0) {return false;}
+	if (n == 0) {return true;}
+	if (bsize <= 1 || n > GetReadSize()) {return false;}
 	int nrptr = rptr + n;
 	if (nrptr < bsize) {
 		if ((wptr >= rptr) && (wptr < nrptr)) {return false;}
 		else {
-			memcpy(d,data+rptr,n*sizeof(float));
+			memcpy(d,data+rptr,static_cast<size_t>(n)*sizeof(float));
 			rptr = nrptr;
 		}
 	}
@@ -7644,8 +7639,11 @@ bool CircBuffer::Read(float* d, int n)
 		nrptr -= bsize;
 		if ((wptr >= rptr) || (wptr < nrptr)) {return false;}
 		else {
-			memcpy(d,data+rptr,(bsize-rptr)*sizeof(float));
-			memcpy(d+(bsize-rptr),data,nrptr*sizeof(float));
+			int first = bsize - rptr;
+			memcpy(d,data+rptr,static_cast<size_t>(first)*sizeof(float));
+			if (nrptr > 0) {
+				memcpy(d+first,data,static_cast<size_t>(nrptr)*sizeof(float));
+			}
 			rptr = nrptr;
 		}
 	}
@@ -7656,19 +7654,25 @@ bool CircBuffer::Read(float* d, int n)
 // advancing it
 bool CircBuffer::ReadPassive(float* d, int n, int offset)
 {
-	int start = rptr+offset;
+	if (n < 0) {return false;}
+	if (n == 0) {return true;}
+	if (bsize <= 1) {return false;}
+	int rsize = GetReadSize();
+	int wsize = GetWriteSize();
+	if (n > bsize - 1 || offset < -wsize || offset > rsize - n) {return false;}
+	int start = rptr + offset;
 	if (start < 0) {start += bsize;}
-	int end = start+n;
+	else if (start >= bsize) {start -= bsize;}
+	int end = start + n;
 	if (end < bsize) {
-		if ((wptr >= start) && (wptr < end)) {return false;}
-		else {memcpy(d,data+start,n*sizeof(float));}
+		memcpy(d,data+start,static_cast<size_t>(n)*sizeof(float));
 	}
 	else {
 		end -= bsize;
-		if ((wptr >= start) || (wptr < end)) {return false;}
-		else {
-			memcpy(d,data+start,(bsize-start)*sizeof(float));
-			memcpy(d+(bsize-start),data,end*sizeof(float));
+		int first = bsize - start;
+		memcpy(d,data+start,static_cast<size_t>(first)*sizeof(float));
+		if (end > 0) {
+			memcpy(d+first,data,static_cast<size_t>(end)*sizeof(float));
 		}
 	}
 	return true;
@@ -7677,6 +7681,7 @@ bool CircBuffer::ReadPassive(float* d, int n, int offset)
 // return maximum number of elements to read without overflow
 int CircBuffer::GetReadSize()
 {
+	if (bsize <= 1) {return 0;}
 	int x = wptr - rptr;
 	if (x < 0) {x += bsize;}
 	return x;
@@ -7685,6 +7690,7 @@ int CircBuffer::GetReadSize()
 // return maximum number of elements to write without overflow
 int CircBuffer::GetWriteSize()
 {
+	if (bsize <= 1) {return 0;}
 	int x = rptr - wptr - 1;
 	if (x < 0) {x += bsize;}
 	return x;

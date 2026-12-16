@@ -507,7 +507,7 @@ static void isort(float* d, int* idx, int size);
  * @param[out] a    Optional subset A `a[size]` (`NULL` skips both @p a and @p b; `a == d` ok).
  * @param[out] b    Optional subset B `b[size]` (`NULL` skips both @p b and @p bidx; `b == d` ok).
  * @param[out] aidx Optional indices for A `aidx[size]` (`NULL` skips both @p aidx and @p bidx).
- * @param[out] bidx Optional indices for B `bidx[size]`.
+ * @param[out] bidx Optional indices for B `bidx[size]` (`NULL` skips @p bidx).
  * @param[in]  size Dataset length.
  * @return Number of elements in subset A (`bsize = size - asize`).
  */
