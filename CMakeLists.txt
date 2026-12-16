@@ -1,8 +1,14 @@
 cmake_minimum_required(VERSION 3.16)
-project(icst-dsplib VERSION 1.2.2 LANGUAGES CXX)
+project(icst-dsplib VERSION 1.3.0 LANGUAGES CXX)
+
+if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
+    set(ICSTDSP_IS_TOP_LEVEL ON)
+else()
+    set(ICSTDSP_IS_TOP_LEVEL OFF)
+endif()
 
 option(BUILD_SHARED_LIBS "Build shared libraries instead of static libraries" OFF)
-option(ICSTDSP_BUILD_EXAMPLES "Build basic C++ example" ON)
+option(ICSTDSP_BUILD_EXAMPLES "Build basic C++ example" ${ICSTDSP_IS_TOP_LEVEL})
 
 if(MSVC AND BUILD_SHARED_LIBS)
     message(FATAL_ERROR
@@ -30,6 +36,8 @@ add_library(icst_dsp
 )
 add_library(icst::dsp ALIAS icst_dsp)
 
+set_target_properties(icst_dsp PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
 target_include_directories(icst_dsp
     PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/src
@@ -50,8 +58,13 @@ target_compile_options(icst_dsp
         $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wall;-Wextra>
 )
 
-include(CTest)
-option(ICSTDSP_BUILD_TESTS "Build core unit tests" ${BUILD_TESTING})
+if(ICSTDSP_IS_TOP_LEVEL)
+    include(CTest)
+    set(ICSTDSP_DEFAULT_TESTS ${BUILD_TESTING})
+else()
+    set(ICSTDSP_DEFAULT_TESTS OFF)
+endif()
+option(ICSTDSP_BUILD_TESTS "Build core unit tests" ${ICSTDSP_DEFAULT_TESTS})
 
 if(ICSTDSP_BUILD_EXAMPLES)
     add_executable(icst_dsp_basic_example
@@ -68,7 +81,7 @@ if(ICSTDSP_BUILD_EXAMPLES)
     endif()
 endif()
 
-if(BUILD_TESTING AND ICSTDSP_BUILD_TESTS)
+if(ICSTDSP_BUILD_TESTS)
     add_executable(icst_dsp_core_tests
         tests/test_core.cpp
     )
@@ -78,5 +91,7 @@ if(BUILD_TESTING AND ICSTDSP_BUILD_TESTS)
         PRIVATE
             $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wall;-Wextra>
     )
-    add_test(NAME core_tests COMMAND icst_dsp_core_tests)
+    if(BUILD_TESTING)
+        add_test(NAME core_tests COMMAND icst_dsp_core_tests)
+    endif()
 endif()

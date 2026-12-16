@@ -2,9 +2,11 @@
 
 This page summarizes the library-wide conventions, build configuration macros, memory alignment and denormal guidelines, and module layout of the **ICST DSP Library** (`namespace icstdsp`).
 
-## Configuration Macros
+## Configuration Macros & CMake Integration
 
-With CMake, platform and architecture defaults are configured automatically (for example, `ICSTDSP_USE_SSE2` defaults to `ON` on x86/x86_64 and `OFF` on ARM64 / Apple Silicon). When integrating headers directly or customizing builds, the following preprocessor macros are supported:
+With CMake (3.16+, C++11), platform and architecture defaults are configured automatically (`ICSTDSP_USE_SSE2` defaults to `ON` on x86/x86_64 and `OFF` on ARM64 / Apple Silicon). `icst_dsp` (`icst::dsp`) builds with `POSITION_INDEPENDENT_CODE ON` so it can be linked cleanly into shared libraries, audio plugins, and Max/Pd externals, and `ICSTDSP_BUILD_EXAMPLES` / `ICSTDSP_BUILD_TESTS` default to `OFF` when consumed as a subproject via `FetchContent` or `add_subdirectory`.
+
+When integrating headers directly or customizing builds, the following preprocessor macros are supported:
 
 - **`ICSTLIB_NO_SSEOPT`** — Disables x86 SSE2 intrinsics (`<emmintrin.h>`). Mandatory on non-x86 architectures (such as ARM64) or compilers without SSE2 intrinsics support; automatically defined by CMake when `ICSTDSP_USE_SSE2=OFF`.
 - **`ICSTLIB_DEF_ROUND`** — Enable when the floating-point rounding mode is guaranteed to remain in the default state (round-to-nearest) on every library call. Speeds up floating-point-to-integer rounding conversions, `SpecMath::fexp()`, and functions that depend on them.
@@ -13,7 +15,7 @@ With CMake, platform and architecture defaults are configured automatically (for
 
 ### Header Side Effects
 
-Always include `Common.h` before other library headers (and before Windows/Max/`flext` headers on Windows). Including `Common.h`:
+Always include `Common.h` before other library headers (and before Windows or host SDK headers on Windows). Including `Common.h`:
 - Defines the `icstdsp` namespace, `icstdsp::cpx`, `icstdsp::icstdsp_int64`, and the `ICSTDSP_SSEALIGN` macro.
 - Defines `NOMINMAX` on `_WIN32` if not already defined.
 - Includes `<cfloat>`, `<cmath>`, `<cstdint>`, `<cstdio>`, `<cstdlib>`, `<emmintrin.h>` (unless `ICSTLIB_NO_SSEOPT` is defined), and `<afxwin.h>` (on `_WIN32` when `ICSTLIB_ENABLE_MFC` is defined).
@@ -32,6 +34,7 @@ Always include `Common.h` before other library headers (and before Windows/Max/`
 - **Continuation data:** Parameters labeled *continuation data* preserve filter/delay state across consecutive streaming blocks. Initialize them (typically to `0`) before the first block and leave them unmodified between subsequent calls.
 - **Input-only arrays:** Input-only parameters are never modified by a function call.
 - **Static vs. stateful classes:** Stateless routines (or routines whose only state is caller-supplied continuation data) are grouped as `static` methods on utility classes (`BlkDsp`, `SpecMath`, `AudioAnalysis`, `PCA`). Stateful DSP/ML/IO components are ordinary C++ objects (`CircBuffer`, `AudioFile`, `AudioSynth` classes, `Neurons`, `Axons`, `Kohonen`).
+- **Real-time safety:** For audio callbacks, avoid the 5-parameter `BlkDsp::fir()` overloads (which allocate a temporary buffer per call) and use the 6-parameter `BlkDsp::fir(..., float* work)` overloads with a caller-supplied scratch buffer (`work[0..order-1]`).
 
 ## Alignment & Denormals
 

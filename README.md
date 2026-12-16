@@ -14,7 +14,6 @@ The library provides ~380 routines optimized for real-time audio and measurement
 - `src/` — Core C++ library headers and implementation files (`namespace icstdsp`).
 - `docs/` — Doxygen configuration (`docs/Doxyfile`) and library overview (`docs/overview.md`), published to [GitHub Pages](https://zhdk-icst.github.io/icst-dsplib/).
 - `examples/basic/` — Minimal standalone C++ example (`main.cpp`).
-- `examples/max-pd-flext/` — Legacy Max/MSP and Pure Data externals written with `flext`, along with example patches in `patches/` (`.pd`, `.maxpat`, and legacy Max 4 `.mxb`).
 
 ## Version History
 
@@ -29,6 +28,13 @@ The library provides ~380 routines optimized for real-time audio and measurement
   - Fixed cross-platform portability issues: `#include "Common.h"` case sensitivity across `src/*.cpp`, missing `#include <cstdint>` in `src/Common.h`, `const char*` filename parameters in `AudioFile`, and unused parameters in `examples/basic/main.cpp`.
   - Fixed signed integer overflow UB in `VAOsc::Update` phase wrap-around (`src/AudioSynth.cpp`).
   - Added dependency-free CTest core unit test suite (`tests/test_core.cpp`) and GitHub Actions CI across Linux (including ASan/UBSan), macOS, and Windows.
+- **`v1.3.0`** (2026, Stefano Papetti):
+  - Added real-time-safe `BlkDsp::fir()` overloads accepting a caller-supplied scratch buffer (`float* work`) to avoid audio-thread heap allocations.
+  - Replaced legacy `volatile` single-producer/single-consumer thread synchronization in `AudioFile` and `AudioSynth` with C++11 `std::atomic` for ARM64 / weak memory-ordering safety (requiring C++11).
+  - Fixed wrap-around pointer offset bugs in `CircBuffer::Write/Read/ReadPassive`, an uninitialized heap read in `SpecMath::chebypoly`, and signed integer overflow / shift UB in `WaveOsc`, `FMOsc`, `RawSawOsc`, and `AudioToPM`.
+  - Expanded the CTest suite (`tests/test_core.cpp`) to cover all core DSP, synthesis, analysis, audio I/O, and neural network classes.
+  - Added complete Doxygen API docstrings across all public headers (`src/*.h`), `docs/overview.md`, and automated GitHub Pages deployment with dynamic version injection.
+  - Prepared CMake for downstream embedding (`POSITION_INDEPENDENT_CODE ON`, top-level-only defaults for tests/examples) and removed the legacy HTML manual, class diagram PNG, and `examples/max-pd-flext/` (preserved in Git history under `v1.2.2`).
 
 ## Building with CMake
 
@@ -50,7 +56,22 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-Using `icst::dsp` from another CMake project (e.g., via `add_subdirectory` or `FetchContent`):
+Using `icst::dsp` from another CMake project via `FetchContent` (examples and tests are automatically skipped when consumed as a subproject, and `POSITION_INDEPENDENT_CODE` is enabled for linking into shared plugins/externals):
+
+```cmake
+include(FetchContent)
+FetchContent_Declare(
+    icst-dsplib
+    GIT_REPOSITORY https://github.com/ZHdK-ICST/icst-dsplib.git
+    GIT_TAG        v1.3.0
+    GIT_SHALLOW    TRUE
+)
+FetchContent_MakeAvailable(icst-dsplib)
+
+target_link_libraries(your_target PRIVATE icst::dsp)
+```
+
+Or locally via `add_subdirectory`:
 
 ```cmake
 add_subdirectory(icst-dsplib)
@@ -65,10 +86,6 @@ target_link_libraries(your_target PRIVATE icst::dsp)
 - **Windows `min`/`max` macro conflict:** Include `icst-dsplib` headers (`src/Common.h` defines `NOMINMAX`) *before* Windows, Max SDK, or `flext` headers to avoid collisions with `BlkDsp::min()`/`BlkDsp::max()`.
 - **Real-time safety:** The 5-parameter `BlkDsp::fir()` overloads dynamically allocate and free a temporary buffer on each call; use the 6-parameter `BlkDsp::fir(..., float* work)` overloads with a caller-supplied scratch buffer (`work[0..order-1]`) for real-time audio callbacks.
 - **Multithreading and copyability:** Single-producer/single-consumer synchronization in `AudioFile` and `AudioSynth` (`WaveOsc`, `Envelope`, `FMOsc`, `VAOsc`, `RawSawOsc`) uses C++11 `std::atomic` (safe on ARM64 and other weak memory-ordering architectures); arbitrary concurrent multi-writer access still requires external synchronization (e.g., `std::mutex`). Note that `AudioFile` and these `AudioSynth` classes are non-copyable.
-
-## Notes on Legacy Examples
-
-The Max/Pd externals in `examples/max-pd-flext/` (and their accompanying patches in `examples/max-pd-flext/patches/`: `.pd`, `.maxpat`, and legacy Max 4 `.mxb`) were originally written against legacy versions of `flext` (0.5.1+), Pure Data, and the Max SDK (circa 2011–2013). They are preserved for reference and have not been tested on modern toolchains or SDKs.
 
 ## License and Attribution
 
