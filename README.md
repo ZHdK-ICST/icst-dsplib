@@ -17,17 +17,6 @@ The library provides ~380 routines optimized for real-time audio and measurement
 
 ## Version History
 
-- **`v1.2.0`** (2010, Beat Frei): Original public release (`ICST_DSP_Library_WinMac_V1.2.zip`), including core source files and HTML reference manual.
-- **`v1.2.1` (formerly `v1.2a`)** (2012–2017, Stefano Papetti):
-  - Fixed `AudioAnalysis::fundamental` condition (`type != 3` → `type < 3`) in `src/AudioAnalysis.cpp`.
-  - Added missing `#include <cstring>` for `memmove`/`memcpy` in `src/BlkDsp.cpp`.
-  - Clarified comments for all-pole IIR and auto-evolving time-varying 1st-order filters (`src/AudioAnalysis.cpp`, `src/BlkDsp.h`, `src/BlkDsp.cpp`) and MFC build notes (`src/Common.h`).
-  - Added class diagram (`doc/ICST_DSP_ClassDiagram.png`) and usage examples (`examples/`).
-- **`v1.2.2`** (2026, Stefano Papetti):
-  - Added CMake build system (`CMakeLists.txt`) supporting static and shared library builds, automatic SSE2 detection (`ICSTDSP_USE_SSE2`), basic example, and CTest integration.
-  - Fixed cross-platform portability issues: `#include "Common.h"` case sensitivity across `src/*.cpp`, missing `#include <cstdint>` in `src/Common.h`, `const char*` filename parameters in `AudioFile`, and unused parameters in `examples/basic/main.cpp`.
-  - Fixed signed integer overflow UB in `VAOsc::Update` phase wrap-around (`src/AudioSynth.cpp`).
-  - Added dependency-free CTest core unit test suite (`tests/test_core.cpp`) and GitHub Actions CI across Linux (including ASan/UBSan), macOS, and Windows.
 - **`v1.3.0`** (2026, Stefano Papetti):
   - Added real-time-safe `BlkDsp::fir()` overloads accepting a caller-supplied scratch buffer (`float* work`) to avoid audio-thread heap allocations.
   - Replaced legacy `volatile` single-producer/single-consumer thread synchronization in `AudioFile` and `AudioSynth` with C++11 `std::atomic` for ARM64 / weak memory-ordering safety (requiring C++11).
@@ -35,6 +24,17 @@ The library provides ~380 routines optimized for real-time audio and measurement
   - Expanded the CTest suite (`tests/test_core.cpp`) to cover all core DSP, synthesis, analysis, audio I/O, and neural network classes.
   - Added complete Doxygen API docstrings across all public headers (`src/*.h`), `docs/overview.md`, and automated GitHub Pages deployment with dynamic version injection.
   - Prepared CMake for downstream embedding (`POSITION_INDEPENDENT_CODE ON`, top-level-only defaults for tests/examples) and removed the legacy HTML manual, class diagram PNG, and `examples/max-pd-flext/` (preserved in Git history under `v1.2.2`).
+- **`v1.2.2`** (2026, Stefano Papetti):
+  - Added CMake build system (`CMakeLists.txt`) supporting static and shared library builds, automatic SSE2 detection (`ICSTDSP_USE_SSE2`), basic example, and CTest integration.
+  - Fixed cross-platform portability issues: `#include "Common.h"` case sensitivity across `src/*.cpp`, missing `#include <cstdint>` in `src/Common.h`, `const char*` filename parameters in `AudioFile`, and unused parameters in `examples/basic/main.cpp`.
+  - Fixed signed integer overflow UB in `VAOsc::Update` phase wrap-around (`src/AudioSynth.cpp`).
+  - Added dependency-free CTest core unit test suite (`tests/test_core.cpp`) and GitHub Actions CI across Linux (including ASan/UBSan), macOS, and Windows.
+- **`v1.2.1` (formerly `v1.2a`)** (2012–2017, Stefano Papetti):
+  - Fixed `AudioAnalysis::fundamental` condition (`type != 3` → `type < 3`) in `src/AudioAnalysis.cpp`.
+  - Added missing `#include <cstring>` for `memmove`/`memcpy` in `src/BlkDsp.cpp`.
+  - Clarified comments for all-pole IIR and auto-evolving time-varying 1st-order filters (`src/AudioAnalysis.cpp`, `src/BlkDsp.h`, `src/BlkDsp.cpp`) and MFC build notes (`src/Common.h`).
+  - Added class diagram (`doc/ICST_DSP_ClassDiagram.png`) and usage examples (`examples/`).
+- **`v1.2.0`** (2010, Beat Frei): Original public release (`ICST_DSP_Library_WinMac_V1.2.zip`), including core source files and HTML reference manual.
 
 ## Building with CMake
 

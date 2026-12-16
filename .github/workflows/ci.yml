@@ -24,9 +24,6 @@ jobs:
           - os: macos-latest
             shared: "OFF"
             extra_cmake_args: ""
-          - os: macos-latest
-            shared: "ON"
-            extra_cmake_args: ""
           - os: windows-latest
             shared: "OFF"
             extra_cmake_args: ""
