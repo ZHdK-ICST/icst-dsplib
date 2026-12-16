@@ -971,12 +971,20 @@ cpx AudioAnalysis::fundamental(float* d, int size, int type, float* work)
 	float* n1 = work + tsize;
 	float* n2 = work + tsize + hsize;
 	
+	// reject silent and constant (DC-only) inputs before running FFT
+	float dmin = d[0], dmax = d[0];
+	ns1 = 0;
+	for (i=0; i<size; i++) {
+		ns1 += (d[i]*d[i]);
+		if (d[i] < dmin) {dmin = d[i];}
+		if (d[i] > dmax) {dmax = d[i];}
+	}
+	if (ns1 < FLT_MIN || (dmax - dmin) < FLT_MIN) {return res;}
+
 	// fast biased autocorrelation via FFT
 	BlkDsp::copy(r,d,size); BlkDsp::facorr(r,size);	
 
 	// calculate normalization data
-	ns1=0; for (i=0; i<size; i++) {ns1 += (d[i]*d[i]);}
-	if (ns1 < FLT_MIN) {return res;}
 	ns2=ns1;
 	for (i=0; i<hsize; i++) {
 		n1[i] = ns1; n2[i] = ns2;

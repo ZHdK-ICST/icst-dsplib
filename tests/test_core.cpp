@@ -741,6 +741,323 @@ void test_neuro() {
     std::printf("[PASS] Neuro (Neurons, Axons, Kohonen, PCA)\n");
 }
 
+void test_audioanalysis_rt_overloads() {
+    constexpr float kSr = 44100.0f;
+    constexpr int kSize = 1024;
+    std::vector<float> sine(kSize);
+    for (int i = 0; i < kSize; ++i) {
+        sine[i] = 0.7f * std::sin(2.0f * kPi * 440.0f * i / kSr) +
+                  0.2f * std::sin(2.0f * kPi * 880.0f * i / kSr);
+    }
+
+    // 1. fundamental (types 0..3)
+    int fund_ws = AudioAnalysis::fundamental_worksize(kSize);
+    CHECK(fund_ws > 0);
+    std::vector<float> fund_work(fund_ws, 0.0f);
+    for (int type = 0; type <= 3; ++type) {
+        cpx ref = AudioAnalysis::fundamental(sine.data(), kSize, type);
+        cpx rt = AudioAnalysis::fundamental(sine.data(), kSize, type, fund_work.data());
+        CHECK(std::fabs(ref.re - rt.re) < 1e-7f);
+        CHECK(std::fabs(ref.im - rt.im) < 1e-7f);
+    }
+
+    // 2. lpanalyze, gliding lplsynth, lpctolsf, static & gliding lpssynth
+    constexpr int kOrder = 8;
+    constexpr int kLpcN = 256;
+    std::vector<float> orig(kLpcN);
+    for (int i = 0; i < kLpcN; ++i) {
+        orig[i] = 0.6f * std::sin(2.0f * kPi * 7.0f * i / kLpcN) +
+                  0.3f * std::sin(2.0f * kPi * 19.0f * i / kLpcN);
+    }
+    std::vector<float> rm(kOrder + 1, 0.0f);
+    std::vector<double> a(kOrder + 1, 0.0), k(kOrder, 0.0);
+    BlkDsp::bacorr(rm.data(), orig.data(), kOrder + 1, kLpcN);
+    AudioAnalysis::lpdurbin(a.data(), k.data(), rm.data(), kOrder);
+
+    std::vector<float> resid_ref = orig, resid_rt = orig;
+    std::vector<float> c_ana_ref(kOrder, 0.0f), c_ana_rt(kOrder, 0.0f);
+    std::vector<float> lpana_work(AudioAnalysis::lpanalyze_worksize(kOrder), 0.0f);
+    AudioAnalysis::lpanalyze(resid_ref.data(), c_ana_ref.data(), a.data(), kLpcN, kOrder);
+    AudioAnalysis::lpanalyze(resid_rt.data(), c_ana_rt.data(), a.data(), kLpcN, kOrder, lpana_work.data());
+    for (int i = 0; i < kLpcN; ++i) {
+        CHECK(std::fabs(resid_ref[i] - resid_rt[i]) < 1e-6f);
+    }
+
+    std::vector<double> k2(kOrder);
+    for (int i = 0; i < kOrder; ++i) {
+        k2[i] = 0.8 * k[i];
+    }
+    std::vector<float> lpl_ref = resid_ref, lpl_rt = resid_rt;
+    std::vector<double> c_lpl_ref(kOrder, 0.0), c_lpl_rt(kOrder, 0.0);
+    std::vector<double> lpl_work(AudioAnalysis::lplsynth_worksize(kOrder), 0.0);
+    AudioAnalysis::lplsynth(lpl_ref.data(), c_lpl_ref.data(), k.data(), k2.data(), kLpcN, kOrder);
+    AudioAnalysis::lplsynth(lpl_rt.data(), c_lpl_rt.data(), k.data(), k2.data(), kLpcN, kOrder, lpl_work.data());
+    for (int i = 0; i < kLpcN; ++i) {
+        CHECK(std::fabs(lpl_ref[i] - lpl_rt[i]) < 1e-6f);
+    }
+
+    // lpctolsf
+    std::vector<float> lsf_ref(kOrder, 0.0f), lsf_rt(kOrder, 0.0f);
+    std::vector<float> lsf_work(AudioAnalysis::lpctolsf_worksize(kOrder, 1024), 0.0f);
+    bool ok_ref = AudioAnalysis::lpctolsf(lsf_ref.data(), a.data(), kOrder, 1024);
+    bool ok_rt = AudioAnalysis::lpctolsf(lsf_rt.data(), a.data(), kOrder, 1024, lsf_work.data());
+    CHECK(ok_ref && ok_rt);
+    for (int i = 0; i < kOrder; ++i) {
+        CHECK(std::fabs(lsf_ref[i] - lsf_rt[i]) < 1e-7f);
+    }
+
+    // static & gliding lpssynth (including size == 1 path)
+    std::vector<double> lps_work(AudioAnalysis::lpssynth_worksize(kOrder), 0.0);
+    std::vector<float> lps_s_ref = resid_ref, lps_s_rt = resid_rt;
+    std::vector<double> c_lpss_ref(2 * kOrder + 1, 0.0), c_lpss_rt(2 * kOrder + 1, 0.0);
+    AudioAnalysis::lpssynth(lps_s_ref.data(), lsf_ref.data(), c_lpss_ref.data(), kLpcN, kOrder);
+    AudioAnalysis::lpssynth(lps_s_rt.data(), lsf_rt.data(), c_lpss_rt.data(), kLpcN, kOrder, lps_work.data());
+    CHECK(all_finite(lps_s_rt));
+    for (int i = 0; i < kLpcN; ++i) {
+        CHECK(std::fabs(lps_s_ref[i] - lps_s_rt[i]) < 1e-6f);
+    }
+
+    std::vector<float> lsf_end = lsf_ref;
+    for (float& f : lsf_end) {
+        f = std::min(0.49f, f * 1.05f);
+    }
+    std::vector<float> lps_g_ref = resid_ref, lps_g_rt = resid_rt;
+    std::vector<double> c_lpsg_ref(2 * kOrder + 1, 0.0), c_lpsg_rt(2 * kOrder + 1, 0.0);
+    AudioAnalysis::lpssynth(lps_g_ref.data(), lsf_ref.data(), lsf_end.data(), c_lpsg_ref.data(), kLpcN, kOrder);
+    AudioAnalysis::lpssynth(lps_g_rt.data(), lsf_ref.data(), lsf_end.data(), c_lpsg_rt.data(), kLpcN, kOrder, lps_work.data());
+    CHECK(all_finite(lps_g_rt));
+    for (int i = 0; i < kLpcN; ++i) {
+        CHECK(std::fabs(lps_g_ref[i] - lps_g_rt[i]) < 1e-5f);
+    }
+    float s1_ref = resid_ref[0], s1_rt = resid_rt[0];
+    AudioAnalysis::lpssynth(&s1_ref, lsf_ref.data(), lsf_end.data(), c_lpsg_ref.data(), 1, kOrder);
+    AudioAnalysis::lpssynth(&s1_rt, lsf_ref.data(), lsf_end.data(), c_lpsg_rt.data(), 1, kOrder, lps_work.data());
+    CHECK(std::fabs(s1_ref - s1_rt) < 1e-6f);
+
+    // 3. mqtracks
+    constexpr int kSpecN = 128;
+    std::vector<float> freq(kSpecN, 0.0f), amp(kSpecN, 0.0f);
+    freq[10] = 0.08f; amp[10] = 0.8f;
+    freq[25] = 0.20f; amp[25] = 0.4f;
+    std::vector<float> c_mq_ref(kSpecN + 1, 0.0f), c_mq_rt(kSpecN + 1, 0.0f);
+    std::vector<int> idx_ref(kSpecN / 2, 0), link_ref(kSpecN / 2, 0);
+    std::vector<int> idx_rt(kSpecN / 2, 0), link_rt(kSpecN / 2, 0);
+    std::vector<int> mq_work(AudioAnalysis::mqtracks_worksize(kSpecN), 0);
+    int trk_ref = 0, trk_rt = 0;
+    AudioAnalysis::mqtracks(idx_ref.data(), link_ref.data(), trk_ref, freq.data(), amp.data(), c_mq_ref.data(), kSpecN);
+    AudioAnalysis::mqtracks(idx_rt.data(), link_rt.data(), trk_rt, freq.data(), amp.data(), c_mq_rt.data(), kSpecN, mq_work.data());
+    CHECK(trk_ref == trk_rt && trk_ref == 2);
+    for (int i = 0; i < trk_ref; ++i) {
+        CHECK(idx_ref[i] == idx_rt[i] && link_ref[i] == link_rt[i]);
+    }
+
+    // 4. spectomfcc
+    constexpr int kMfccBins = 128;
+    constexpr int kBands = 23;
+    constexpr int kCofs = 13;
+    std::vector<float> pspec(kMfccBins + 1, 0.01f);
+    pspec[12] = 2.5f;
+    pspec[30] = 1.2f;
+    std::vector<float> mfcc_ref(kCofs, 0.0f), mfcc_rt(kCofs, 0.0f);
+    std::vector<int> mfcc_iw(AudioAnalysis::spectomfcc_iworksize(kBands), 0);
+    std::vector<float> mfcc_fw(AudioAnalysis::spectomfcc_fworksize(kBands), 0.0f);
+    AudioAnalysis::spectomfcc(pspec.data(), mfcc_ref.data(), kMfccBins, kBands, kCofs, kSr, 8000.0f, 64.0f);
+    AudioAnalysis::spectomfcc(pspec.data(), mfcc_rt.data(), kMfccBins, kBands, kCofs, kSr, 8000.0f, 64.0f, mfcc_iw.data(), mfcc_fw.data());
+    for (int i = 0; i < kCofs; ++i) {
+        CHECK(std::fabs(mfcc_ref[i] - mfcc_rt[i]) < 1e-6f);
+    }
+
+    // 5. matchingpursuit
+    constexpr int kMpSize = 16;
+    constexpr int kAtoms = 4;
+    std::vector<float> dict(kAtoms * kMpSize, 0.0f);
+    for (int a_idx = 0; a_idx < kAtoms; ++a_idx) {
+        dict[a_idx * kMpSize + a_idx * 2] = 1.0f;
+    }
+    std::vector<float> mp_ref(kMpSize, 0.0f), mp_rt(kMpSize, 0.0f);
+    mp_ref[2] = mp_rt[2] = 0.75f;
+    mp_ref[4] = mp_rt[4] = -0.5f;
+    std::vector<float> w_ref(2, 0.0f), w_rt(2, 0.0f);
+    std::vector<int> id_ref(2, 0), id_rt(2, 0);
+    std::vector<float> mp_work(AudioAnalysis::matchingpursuit_worksize(kAtoms), 0.0f);
+    AudioAnalysis::matchingpursuit(w_ref.data(), id_ref.data(), 2, dict.data(), kAtoms, mp_ref.data(), kMpSize);
+    AudioAnalysis::matchingpursuit(w_rt.data(), id_rt.data(), 2, dict.data(), kAtoms, mp_rt.data(), kMpSize, mp_work.data());
+    for (int i = 0; i < 2; ++i) {
+        CHECK(id_ref[i] == id_rt[i] && std::fabs(w_ref[i] - w_rt[i]) < 1e-6f);
+    }
+
+    std::printf("[PASS] AudioAnalysis RT-safe overloads\n");
+}
+
+void test_degenerate_inputs() {
+    constexpr float kSr = 44100.0f;
+
+    // 1. AudioAnalysis::fundamental on all-zero, DC-only, and tiny buffers (all 4 types)
+    for (int sz : {1, 2, 4, 64, 256}) {
+        std::vector<float> zeros(sz, 0.0f);
+        std::vector<float> dc(sz, 0.5f);
+        int ws = AudioAnalysis::fundamental_worksize(sz);
+        std::vector<float> work(std::max(1, ws), 0.0f);
+        for (int type = 0; type <= 3; ++type) {
+            cpx rz = AudioAnalysis::fundamental(zeros.data(), sz, type);
+            cpx rdc = AudioAnalysis::fundamental(dc.data(), sz, type);
+            cpx rzw = AudioAnalysis::fundamental(zeros.data(), sz, type, work.data());
+            cpx rdcw = AudioAnalysis::fundamental(dc.data(), sz, type, work.data());
+            CHECK(std::isfinite(rz.re) && std::isfinite(rz.im));
+            CHECK(std::isfinite(rdc.re) && std::isfinite(rdc.im));
+            CHECK(rz.re == 0.0f && rz.im == 0.0f);
+            CHECK(rdc.re == 0.0f && rdc.im == 0.0f);
+            CHECK(rzw.re == 0.0f && rzw.im == 0.0f);
+            CHECK(rdcw.re == 0.0f && rdcw.im == 0.0f);
+        }
+    }
+
+    // 2. AudioAnalysis routines with all-zero / DC / minimal sizes & orders
+    for (int ord : {1, 2}) {
+        std::vector<float> rm(ord + 1, 0.0f);
+        std::vector<double> a(ord + 1, 0.0), k(ord, 0.0);
+        cpx dur = AudioAnalysis::lpdurbin(a.data(), k.data(), rm.data(), ord);
+        CHECK(std::isfinite(dur.re) && std::isfinite(dur.im));
+
+        std::vector<float> zbuf(4, 0.0f);
+        std::vector<float> dcbuf(4, 0.25f);
+        std::vector<float> c_ana(ord, 0.0f);
+        std::vector<float> lp_w(AudioAnalysis::lpanalyze_worksize(ord), 0.0f);
+        AudioAnalysis::lpanalyze(zbuf.data(), c_ana.data(), a.data(), 4, ord, lp_w.data());
+        AudioAnalysis::lpanalyze(dcbuf.data(), c_ana.data(), a.data(), 1, ord, lp_w.data());
+        CHECK(all_finite(zbuf) && all_finite(dcbuf));
+
+        std::vector<double> c_lpl(ord, 0.0);
+        std::vector<double> lpl_w(AudioAnalysis::lplsynth_worksize(ord), 0.0);
+        AudioAnalysis::lplsynth(zbuf.data(), c_lpl.data(), k.data(), k.data(), 1, ord, lpl_w.data());
+        AudioAnalysis::lplsynth(dcbuf.data(), c_lpl.data(), k.data(), k.data(), 4, ord, lpl_w.data());
+        CHECK(all_finite(zbuf) && all_finite(dcbuf));
+    }
+
+    // Minimal even order=2 for lpctolsf & lpssynth
+    {
+        double a2[3] = {1.0, 0.0, 0.0};
+        float lsf2[2] = {0.1f, 0.3f};
+        std::vector<float> lsf_w(AudioAnalysis::lpctolsf_worksize(2, 32), 0.0f);
+        (void)AudioAnalysis::lpctolsf(lsf2, a2, 2, 32, lsf_w.data());
+        std::vector<double> c_lps(5, 0.0);
+        std::vector<double> lps_w(AudioAnalysis::lpssynth_worksize(2), 0.0);
+        float z4[4] = {};
+        AudioAnalysis::lpssynth(z4, lsf2, c_lps.data(), 4, 2, lps_w.data());
+        AudioAnalysis::lpssynth(z4, lsf2, lsf2, c_lps.data(), 1, 2, lps_w.data());
+        AudioAnalysis::lpssynth(z4, lsf2, lsf2, c_lps.data(), 4, 2, lps_w.data());
+        for (float v : z4) { CHECK(std::isfinite(v)); }
+    }
+
+    // Zero/minimal spec, mqtracks, nlms, transamp, spectomfcc, matchingpursuit
+    {
+        constexpr int kSpecN = 8;
+        std::vector<float> w(kSpecN + 1), dw(kSpecN + 1), rw(kSpecN + 1), temp(kSpecN);
+        float aic[4] = {};
+        BlkDsp::hann(w.data(), kSpecN + 1);
+        AudioAnalysis::prespec(w.data(), dw.data(), rw.data(), aic, kSpecN);
+        std::vector<float> zd(kSpecN, 0.0f), freq(kSpecN, 0.0f), amp(kSpecN, 0.0f), tm(kSpecN, 0.0f);
+        AudioAnalysis::spec(zd.data(), freq.data(), amp.data(), tm.data(), kSpecN, w.data(), dw.data(), rw.data(), temp.data(), aic);
+        CHECK(all_finite(zd) && all_finite(freq) && all_finite(amp) && all_finite(tm));
+
+        std::vector<float> c_mq(kSpecN + 1, 0.0f);
+        std::vector<int> idx(kSpecN / 2, 0), lnk(kSpecN / 2, 0), mq_w(AudioAnalysis::mqtracks_worksize(kSpecN), 0);
+        int trk = 0;
+        AudioAnalysis::mqtracks(idx.data(), lnk.data(), trk, freq.data(), amp.data(), c_mq.data(), kSpecN, mq_w.data());
+        CHECK(trk == 0);
+
+        float x1[1] = {0.0f}, y1[1] = {0.0f}, e1[1] = {0.0f}, h2[2] = {}, c1[1] = {}, r1[1] = {}, tc[3] = {};
+        AudioAnalysis::nlms(e1, x1, y1, h2, c1, 1, 1, 0.5f);
+        AudioAnalysis::transamp(x1, r1, tc, 1);
+        CHECK(std::isfinite(e1[0]) && std::isfinite(r1[0]));
+
+        std::vector<float> zspec(17, 0.0f), mfcc(4, 0.0f), mf_fw(AudioAnalysis::spectomfcc_fworksize(4), 0.0f);
+        std::vector<int> mf_iw(AudioAnalysis::spectomfcc_iworksize(4), 0);
+        AudioAnalysis::spectomfcc(zspec.data(), mfcc.data(), 16, 4, 4, kSr, 8000.0f, 64.0f, mf_iw.data(), mf_fw.data());
+        CHECK(all_finite(mfcc));
+
+        std::vector<float> zdata(4, 0.0f), dict(4, 0.0f), mp_w(AudioAnalysis::matchingpursuit_worksize(1), 0.0f);
+        float w1[1] = {}; int id1[1] = {};
+        AudioAnalysis::matchingpursuit(w1, id1, 1, dict.data(), 1, zdata.data(), 4, mp_w.data());
+        CHECK(std::isfinite(w1[0]) && all_finite(zdata));
+    }
+
+    // 3. AudioSynth classes with all-zero/DC buffers and minimal block size = 1
+    {
+        float z1 = 0.0f, dc1 = 0.5f;
+        int pmod1 = 0;
+
+        ChambFilter cf(kSr, 20.0f);
+        cf.SetType(0);
+        cf.Update(&z1, 1, 1.0f, 0.5f, 0.5f);
+        cf.UpdateCmp(&dc1, 1, 1.0f, 0.0f, 0.0f);
+        CHECK(std::isfinite(z1) && std::isfinite(dc1));
+
+        MoogFilter mf(kSr, 20.0f);
+        mf.Update(&z1, 1, 1.0f, 0.0f, 0.0f);
+        mf.Update(&dc1, 1, 1.0f, 1.0f, 1.0f);
+        CHECK(std::isfinite(z1) && std::isfinite(dc1));
+
+        Lowpass1 lp1(kSr, 20.0f);
+        Highpass1 hp1(kSr, 20.0f);
+        lp1.Update(&z1, 1, 1.0f, 0.0f);
+        hp1.Update(&dc1, 1, 1.0f, 1.0f);
+        CHECK(std::isfinite(z1) && std::isfinite(dc1));
+
+        VAOsc va(10000.0f, 20.0f, kSr);
+        va.Update(&z1, 1, 1.0f, 0.5f, 0.5f, &pmod1);
+        CHECK(std::isfinite(z1));
+
+        WaveOsc wo(8, 2, 10000.0f, 20.0f, kSr);
+        float zspec[8] = {};
+        wo.LoadTable(zspec, 0);
+        wo.Update(&z1, 1, 1.0f, 0.5f, 0.0f, 0.0f, &pmod1);
+        CHECK(std::isfinite(z1));
+
+        FMOsc fm(10000.0f, 20.0f, kSr);
+        int pm1 = 0;
+        fm.UpdateMod(&pm1, 1, 1.0f, 0.5f, 0.0f, 0.0f, &pmod1);
+        fm.UpdateCar(&z1, 1, 1.0f, 0.5f, 0.0f, 0.0f, &pm1);
+        CHECK(std::isfinite(z1));
+
+        Hilbert hilb;
+        float h1 = 0.0f, h2 = 0.0f;
+        hilb.Update(&z1, &h1, &h2, 1);
+        CHECK(std::isfinite(h1) && std::isfinite(h2));
+
+        RingMod rm(kSr);
+        float rmo = 0.0f;
+        rm.Update(&z1, &dc1, &rmo, 1);
+        CHECK(std::isfinite(rmo));
+
+        Delay dly(4, kSr);
+        float dlyo = 0.0f;
+        dly.SetType(1);
+        dly.Update(&z1, &dlyo, 1);
+        CHECK(std::isfinite(dlyo));
+
+        VarDelay vdly(4.0f);
+        float vdlyo = 0.0f;
+        vdly.Update(&dc1, &vdlyo, 1, 1.0f, 1.5f);
+        CHECK(std::isfinite(vdlyo));
+
+        SampleOsc sosc;
+        float sbuf[32] = {};
+        sosc.PreComp(sbuf, 16, 0, kSr);
+        float so = 0.0f;
+        (void)sosc.Update(&so, sbuf, 1, 1.0f, 1.0f, 16, 0, 0.0f);
+        CHECK(std::isfinite(so));
+
+        Envelope env(100.0f, 1.0f, 4);
+        env.Preset(0);
+        float eo = 0.0f;
+        env.Update(&eo, 1);
+        CHECK(std::isfinite(eo));
+    }
+
+    std::printf("[PASS] Degenerate inputs (zeros, DC, minimal sizes/orders)\n");
+}
+
 } // namespace
 
 int main() {
@@ -748,6 +1065,8 @@ int main() {
     test_specmath();
     test_audiosynth();
     test_audioanalysis();
+    test_audioanalysis_rt_overloads();
+    test_degenerate_inputs();
     test_audiofile();
     test_neuro();
     std::printf("All core tests passed.\n");

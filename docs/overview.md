@@ -34,7 +34,9 @@ Always include `Common.h` before other library headers (and before Windows or ho
 - **Continuation data:** Parameters labeled *continuation data* preserve filter/delay state across consecutive streaming blocks. Initialize them (typically to `0`) before the first block and leave them unmodified between subsequent calls.
 - **Input-only arrays:** Input-only parameters are never modified by a function call.
 - **Static vs. stateful classes:** Stateless routines (or routines whose only state is caller-supplied continuation data) are grouped as `static` methods on utility classes (`BlkDsp`, `SpecMath`, `AudioAnalysis`, `PCA`). Stateful DSP/ML/IO components are ordinary C++ objects (`CircBuffer`, `AudioFile`, `AudioSynth` classes, `Neurons`, `Axons`, `Kohonen`).
-- **Real-time safety:** For audio callbacks, avoid the 5-parameter `BlkDsp::fir()` overloads (which allocate a temporary buffer per call) and use the 6-parameter `BlkDsp::fir(..., float* work)` overloads with a caller-supplied scratch buffer (`work[0..order-1]`).
+- **Real-time safety:** For audio callbacks, avoid heap-allocating overloads and pass caller-supplied scratch buffers instead:
+  - Use the 6-parameter `BlkDsp::fir(..., float* work)` overloads (`work[0..order-1]`) instead of the 5-parameter `BlkDsp::fir()` overloads.
+  - Use the real-time-safe `AudioAnalysis` overloads (`fundamental`, `lpanalyze`, `lplsynth` gliding, `lpctolsf`, `lpssynth` static & gliding, `mqtracks`, `spectomfcc`, `matchingpursuit`) sized via their `*_worksize()` helpers.
 
 ## Alignment & Denormals
 
@@ -64,7 +66,7 @@ IEEE 754 single-precision numbers with `0 < |x| < ~1e-38` are denormal and can s
 | `SpecMath.h`, `SpecMathInline.h`, `SpecMath.cpp` | `SpecMath` | Fast approximations, special functions, polynomials, interpolation, ODEs, filter design | — |
 | `AudioAnalysis.h`, `AudioAnalysis.cpp` | `AudioAnalysis` | Reassigned spectral analysis, matching pursuit, cepstrum/MFCC, LPC, NLMS, feature extraction, resynthesis | `BlkDsp`, `SpecMath` |
 | `AudioSynth.h`, `AudioSynth.cpp` | `WaveOsc`, `RingMod`, `Noise`, `Delay`, `VarDelay`, `SampleOsc`, `Envelope`, `Amp`, `ChambFilter`, `MoogFilter`, `FMOsc`, `VAOsc`, `RawSawOsc`, `AudioToPM`, `Hilbert`, `Lowpass1`, `Highpass1` | Real-time audio synthesis oscillators, envelopes, delays, and filters | `BlkDsp`, `SpecMath`, `CritSect.h` |
-| `Neuro.h`, `Neuro.cpp` | `Neurons`, `Axons`, `Kohonen`, `PCA` | Feedforward/recurrent neural networks, SOM/VQ/k-means, PCA, FastICA | `BlkDsp`, `SpecMath` |
+| `Neuro.h`, `Neuro.cpp` | `Neurons`, `Axons`, `Kohonen`, `PCA` | Classical/pedagogical feedforward/recurrent neural networks, SOM/VQ/k-means, PCA, FastICA | `BlkDsp`, `SpecMath` |
 | `AudioFile.h`, `AudioFile.cpp` | `AudioFile` | WAVE, AIFF/AIFFC, and RAW audio file I/O with thread-safe buffer locking | — |
 | `fftooura.h`, `fftoouraf.cpp`, `fftoourad.cpp` | Internal FFT routines | Ooura FFT backend (Takuya Ooura) | — |
 | `MathDefs.h`, `CritSect.h` | `CriticalSection`, internal macros | Math constants/macros and platform critical section wrapper | — |

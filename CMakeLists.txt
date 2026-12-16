@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(icst-dsplib VERSION 1.3.0 LANGUAGES CXX)
+project(icst-dsplib VERSION 1.3.1 LANGUAGES CXX)
 
 if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
     set(ICSTDSP_IS_TOP_LEVEL ON)

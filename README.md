@@ -17,6 +17,11 @@ The library provides ~380 routines optimized for real-time audio and measurement
 
 ## Version History
 
+- **`v1.3.1`** (2026, Stefano Papetti):
+  - Added real-time-safe overloads and `*_worksize()` helpers for all allocating `AudioAnalysis` routines (`fundamental`, `lpanalyze`, gliding `lplsynth`, `lpctolsf`, static & gliding `lpssynth`, `mqtracks`, `spectomfcc`, `matchingpursuit`) with zero audio-thread heap allocations.
+  - Fixed heap buffer over-read (`type = 0..2`) and division-by-zero (`type = 3`, YIN) on silent, DC-only, and tiny buffers in `AudioAnalysis::fundamental`.
+  - Expanded `tests/test_core.cpp` with equivalence checks for all new RT-safe `AudioAnalysis` overloads and degenerate-input coverage (all-zero buffers, DC-only signals, minimal sizes/orders).
+  - Cleaned up the legacy `version 1.2` string in `src/fftooura.h` and added a third-party Ooura FFT notice to `LICENSE`.
 - **`v1.3.0`** (2026, Stefano Papetti):
   - Added real-time-safe `BlkDsp::fir()` overloads accepting a caller-supplied scratch buffer (`float* work`) to avoid audio-thread heap allocations.
   - Replaced legacy `volatile` single-producer/single-consumer thread synchronization in `AudioFile` and `AudioSynth` with C++11 `std::atomic` for ARM64 / weak memory-ordering safety (requiring C++11).
@@ -84,7 +89,7 @@ target_link_libraries(your_target PRIVATE icst::dsp)
 - **Windows-only `Chart` module:** `src/Chart.h` and `src/Chart.cpp` provide MFC-based 2D visualization and require `ICSTLIB_ENABLE_MFC` together with the Multi-Byte Character Set on MSVC. Exclude `src/Chart.cpp` from macOS and Linux builds.
 - **Static vs. dynamic libraries:** On Windows/MSVC, only static library builds (`.lib`) are supported because explicit DLL symbol exports are not defined. On macOS and Linux, both static and dynamic builds are supported.
 - **Windows `min`/`max` macro conflict:** Include `icst-dsplib` headers (`src/Common.h` defines `NOMINMAX`) *before* Windows, Max SDK, or `flext` headers to avoid collisions with `BlkDsp::min()`/`BlkDsp::max()`.
-- **Real-time safety:** The 5-parameter `BlkDsp::fir()` overloads dynamically allocate and free a temporary buffer on each call; use the 6-parameter `BlkDsp::fir(..., float* work)` overloads with a caller-supplied scratch buffer (`work[0..order-1]`) for real-time audio callbacks.
+- **Real-time safety:** For audio callbacks, avoid per-call heap allocations by using the 6-parameter `BlkDsp::fir(..., float* work)` overloads (`work[0..order-1]`) and the real-time-safe `AudioAnalysis` overloads (`fundamental`, `lpanalyze`, gliding `lplsynth`, `lpctolsf`, static & gliding `lpssynth`, `mqtracks`, `spectomfcc`, `matchingpursuit`) sized via their `*_worksize()` helpers.
 - **Multithreading and copyability:** Single-producer/single-consumer synchronization in `AudioFile` and `AudioSynth` (`WaveOsc`, `Envelope`, `FMOsc`, `VAOsc`, `RawSawOsc`) uses C++11 `std::atomic` (safe on ARM64 and other weak memory-ordering architectures); arbitrary concurrent multi-writer access still requires external synchronization (e.g., `std::mutex`). Note that `AudioFile` and these `AudioSynth` classes are non-copyable.
 
 ## License and Attribution
