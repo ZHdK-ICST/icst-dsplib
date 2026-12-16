@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -27,6 +28,30 @@ using namespace icstdsp;
 namespace {
 
 constexpr float kPi = 3.14159265358979323846f;
+
+std::string make_temp_path(const char* filename) {
+    const char* tmp = nullptr;
+#ifdef _WIN32
+    tmp = std::getenv("TEMP");
+    if (!tmp || tmp[0] == '\0') {
+        tmp = std::getenv("TMP");
+    }
+    if (!tmp || tmp[0] == '\0') {
+        tmp = ".";
+    }
+#else
+    tmp = std::getenv("TMPDIR");
+    if (!tmp || tmp[0] == '\0') {
+        tmp = "/tmp";
+    }
+#endif
+    std::string path(tmp);
+    if (!path.empty() && path.back() != '/' && path.back() != '\\') {
+        path += '/';
+    }
+    path += filename;
+    return path;
+}
 
 void check(bool cond, const char* expr, int line) {
     if (!cond) {
@@ -1023,7 +1048,8 @@ void test_audiofile_wave2() {
 
     // 4. LoadRaw: frame offset, 24-bit LE/BE, signed 8-bit, 16-bit/32-bit BE negative samples
     {
-        const char* p_raw24 = "/tmp/icst_dsp_wave2_raw24.raw";
+        std::string p_raw24_str = make_temp_path("icst_dsp_wave2_raw24.raw");
+        const char* p_raw24 = p_raw24_str.c_str();
         {
             std::FILE* f = std::fopen(p_raw24, "wb");
             CHECK(f != nullptr);
@@ -1060,7 +1086,8 @@ void test_audiofile_wave2() {
         }
 
         // 24-bit BE
-        const char* p_raw24be = "/tmp/icst_dsp_wave2_raw24be.raw";
+        std::string p_raw24be_str = make_temp_path("icst_dsp_wave2_raw24be.raw");
+        const char* p_raw24be = p_raw24be_str.c_str();
         {
             std::FILE* f = std::fopen(p_raw24be, "wb");
             CHECK(f != nullptr);
@@ -1085,7 +1112,8 @@ void test_audiofile_wave2() {
         CHECK(std::fabs(af24be.GetSafePt(0)[1] - 0.5f) < 1e-6f);
 
         // 8-bit signed
-        const char* p_raw8s = "/tmp/icst_dsp_wave2_raw8s.raw";
+        std::string p_raw8s_str = make_temp_path("icst_dsp_wave2_raw8s.raw");
+        const char* p_raw8s = p_raw8s_str.c_str();
         {
             std::FILE* f = std::fopen(p_raw8s, "wb");
             CHECK(f != nullptr);
@@ -1101,7 +1129,8 @@ void test_audiofile_wave2() {
         CHECK(std::fabs(af8s.GetSafePt(0)[1] - 0.5f) < 1e-6f);
 
         // 16-bit BE & 32-bit BE negative values
-        const char* p_raw16be = "/tmp/icst_dsp_wave2_raw16be.raw";
+        std::string p_raw16be_str = make_temp_path("icst_dsp_wave2_raw16be.raw");
+        const char* p_raw16be = p_raw16be_str.c_str();
         {
             std::FILE* f = std::fopen(p_raw16be, "wb");
             CHECK(f != nullptr);
@@ -1114,7 +1143,8 @@ void test_audiofile_wave2() {
         std::remove(p_raw16be);
         CHECK(rc16be == 0 && std::fabs(af16be.GetSafePt(0)[0] + 0.5f) < 1e-5f);
 
-        const char* p_raw32be = "/tmp/icst_dsp_wave2_raw32be.raw";
+        std::string p_raw32be_str = make_temp_path("icst_dsp_wave2_raw32be.raw");
+        const char* p_raw32be = p_raw32be_str.c_str();
         {
             std::FILE* f = std::fopen(p_raw32be, "wb");
             CHECK(f != nullptr);
@@ -1130,7 +1160,8 @@ void test_audiofile_wave2() {
 
     // 5. Truncated WAV EOF (GotoChunk), AppendWave without fact, AIFF ReadExtFloat & 24-bit
     {
-        const char* p_trunc1 = "/tmp/icst_dsp_wave2_trunc1.wav";
+        std::string p_trunc1_str = make_temp_path("icst_dsp_wave2_trunc1.wav");
+        const char* p_trunc1 = p_trunc1_str.c_str();
         {
             std::FILE* f = std::fopen(p_trunc1, "wb");
             CHECK(f != nullptr);
@@ -1144,7 +1175,8 @@ void test_audiofile_wave2() {
         CHECK(rct1 == CORRUPT);
 
         // WAV with valid fmt chunk followed by zero-length JUNK chunk at EOF (no data chunk)
-        const char* p_trunc2 = "/tmp/icst_dsp_wave2_trunc2.wav";
+        std::string p_trunc2_str = make_temp_path("icst_dsp_wave2_trunc2.wav");
+        const char* p_trunc2 = p_trunc2_str.c_str();
         {
             std::FILE* f = std::fopen(p_trunc2, "wb");
             CHECK(f != nullptr);
@@ -1162,7 +1194,8 @@ void test_audiofile_wave2() {
         CHECK(rct2 == CORRUPT);
 
         // AppendWave on WAVE_FORMAT_EXTENSIBLE with missing fact chunk
-        const char* p_wex = "/tmp/icst_dsp_wave2_wex_nofact.wav";
+        std::string p_wex_str = make_temp_path("icst_dsp_wave2_wex_nofact.wav");
+        const char* p_wex = p_wex_str.c_str();
         {
             AudioFile wex;
             CHECK(wex.Create(4, 1, 24, 44100) == 0);
@@ -1185,7 +1218,8 @@ void test_audiofile_wave2() {
         }
 
         // Valid minimal 24-bit AIFF + crafted AIFF with ex = 0x7fff
-        const char* p_aiff = "/tmp/icst_dsp_wave2_test.aiff";
+        std::string p_aiff_str = make_temp_path("icst_dsp_wave2_test.aiff");
+        const char* p_aiff = p_aiff_str.c_str();
         auto write_test_aiff = [&](const char* path, unsigned char ex0, unsigned char ex1) {
             std::FILE* f = std::fopen(path, "wb");
             CHECK(f != nullptr);
@@ -1209,7 +1243,8 @@ void test_audiofile_wave2() {
         CHECK(std::fabs(afa.GetSafePt(0)[0] + 0.5f) < 1e-6f);
         CHECK(std::fabs(afa.GetSafePt(0)[1] - 0.5f) < 1e-6f);
 
-        const char* p_aiff_bad = "/tmp/icst_dsp_wave2_bad.aiff";
+        std::string p_aiff_bad_str = make_temp_path("icst_dsp_wave2_bad.aiff");
+        const char* p_aiff_bad = p_aiff_bad_str.c_str();
         write_test_aiff(p_aiff_bad, 0x7F, 0xFF);
         AudioFile afb;
         int rcb = afb.Load(p_aiff_bad);
