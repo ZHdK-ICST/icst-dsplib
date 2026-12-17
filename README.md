@@ -23,35 +23,13 @@ The library focuses on **real-time parametric audio analysis and resynthesis**�
 
 ## Version History
 
-- **`v1.3.1`** (2026, Stefano Papetti):
-  - Added real-time-safe overloads and `*_worksize()` helpers for all allocating `AudioAnalysis` routines (`fundamental`, `lpanalyze`, gliding `lplsynth`, `lpctolsf`, static & gliding `lpssynth`, `mqtracks`, `spectomfcc`, `matchingpursuit`) with zero audio-thread heap allocations.
-  - Fixed heap buffer over-read (`type = 0..2`) and division-by-zero (`type = 3`, YIN) on silent, DC-only, and tiny buffers in `AudioAnalysis::fundamental`.
-  - Expanded `tests/test_core.cpp` with equivalence checks for all new RT-safe `AudioAnalysis` overloads and degenerate-input coverage (all-zero buffers, DC-only signals, minimal sizes/orders).
-  - Hardened `AudioSynth` (`WaveOsc`, `Envelope`, `VarDelay`, `RawSawOsc`, `FMOsc`, `VAOsc`, `SampleOsc`, `ChambFilter`, `MoogFilter`): fixed SPSC `std::atomic` payload/counter ordering and `SetPhase` shift UB, `Envelope` member initialization and ABDSR/type-5 bugs, `WaveOsc`/`VarDelay` `double` glide increments and bounds clamping, `RawSawOsc` LFO threshold (`0.0019 * smprate`) to avoid signed overflow, `SampleOsc`/`ChambFilter`/`MoogFilter` refcounted copy constructors, and `ChambFilter` mode-0 LP block-size invariance.
-  - Hardened `AudioAnalysis`: fixed `spec` peak-neighbor zeroing and log-parabolic denominator guard, `prespec` small-size/zero-denominator `NaN` guards, `nlms` anti-denormal denominator epsilon, `mqtracks` sentinel/linkage/crossing-duplicate bugs, gliding `lpssynth` `size < 2` continuation layout (`lpssynth_worksize = 4 * order`), `fundamental` YIN non-periodic impulse return and parabolic denominator guards, `envelope` `size <= 0` and SSE2 `type` parity, `thread_local` anti-denormal RNG in `costas`, and removed orphan `oldenvelope` declaration.
-  - Hardened `BlkDsp` and `CircBuffer`: fixed `BlkDsp::delay` `cp` wrap-around, `CircBuffer` capacity/bounds/sentinel/wraparound checks (`Write`/`Read`/`ReadPassive`/`GetWriteSize`), `BlkDsp::med3` `size <= 1` out-of-bounds access, `BlkDsp::biquad` `size <= 0` guard, `thread_local` anti-denormal RNG in `iir1`/`viir1`/`biquad`, and optional `NULL` pointer guards in `realtocpx` and `select`.
-  - Hardened `SpecMath`: fixed `roots(double*, ...)` returned count and copy bounds, `chebyapprox` small-size/zero-denominator/upper-bound guards, `fqbessel`/`fqbutter`/`fqcheby` `d <= 0` guards, `dzbilin` (`type == 5`, highshelf) midpoint frequency, `fqbandpass` stage bandwidth mutation and 1st-order stage scaling, `eqzbiquad` `fc == 0` guard, `froot` decreasing-function convergence, `findroot` Cauchy bound and pure-imaginary perturbation, and `bessj` negative-`x` threshold.
-  - Hardened `AudioFile`: implemented missing `GetSpkPos()`, added `NULL` filename guards, added `fread` and 64-bit seek (`_fseeki64`/`fseeko`) checks in `GotoChunk`/loaders/append, fixed `LoadRaw` frame `offset` seek and 24-bit allocation size, fixed `ReadExtFloat` unsigned wrap and sample-rate bounds validation, fixed `Create(0, ...)`/`GetSafePt` SPSC locking race, and eliminated signed 8-bit/24-bit shift UB.
-  - Added `TODO.md` tracking deferred offline/adversarial audit items and future roadmap.
-  - Cleaned up the legacy `version 1.2` string in `src/fftooura.h` and added a third-party Ooura FFT notice to `LICENSE`.
-- **`v1.3.0`** (2026, Stefano Papetti):
-  - Added real-time-safe `BlkDsp::fir()` overloads accepting a caller-supplied scratch buffer (`float* work`) to avoid audio-thread heap allocations.
-  - Replaced legacy `volatile` single-producer/single-consumer thread synchronization in `AudioFile` and `AudioSynth` with C++11 `std::atomic` for ARM64 / weak memory-ordering safety (requiring C++11).
-  - Fixed wrap-around pointer offset bugs in `CircBuffer::Write/Read/ReadPassive`, an uninitialized heap read in `SpecMath::chebypoly`, and signed integer overflow / shift UB in `WaveOsc`, `FMOsc`, `RawSawOsc`, and `AudioToPM`.
-  - Expanded the CTest suite (`tests/test_core.cpp`) to cover all core DSP, synthesis, analysis, audio I/O, and neural network classes.
-  - Added complete Doxygen API docstrings across all public headers (`src/*.h`), `docs/overview.md`, and automated GitHub Pages deployment with dynamic version injection.
-  - Prepared CMake for downstream embedding (`POSITION_INDEPENDENT_CODE ON`, top-level-only defaults for tests/examples) and removed the legacy HTML manual, class diagram PNG, and `examples/max-pd-flext/` (preserved in Git history under `v1.2.2`).
-- **`v1.2.2`** (2026, Stefano Papetti):
-  - Added CMake build system (`CMakeLists.txt`) supporting static and shared library builds, automatic SSE2 detection (`ICSTDSP_USE_SSE2`), basic example, and CTest integration.
-  - Fixed cross-platform portability issues: `#include "Common.h"` case sensitivity across `src/*.cpp`, missing `#include <cstdint>` in `src/Common.h`, `const char*` filename parameters in `AudioFile`, and unused parameters in `examples/basic/main.cpp`.
-  - Fixed signed integer overflow UB in `VAOsc::Update` phase wrap-around (`src/AudioSynth.cpp`).
-  - Added dependency-free CTest core unit test suite (`tests/test_core.cpp`) and GitHub Actions CI across Linux (including ASan/UBSan), macOS, and Windows.
-- **`v1.2.1` (formerly `v1.2a`)** (2012–2017, Stefano Papetti):
-  - Fixed `AudioAnalysis::fundamental` condition (`type != 3` → `type < 3`) in `src/AudioAnalysis.cpp`.
-  - Added missing `#include <cstring>` for `memmove`/`memcpy` in `src/BlkDsp.cpp`.
-  - Clarified comments for all-pole IIR and auto-evolving time-varying 1st-order filters (`src/AudioAnalysis.cpp`, `src/BlkDsp.h`, `src/BlkDsp.cpp`) and MFC build notes (`src/Common.h`).
-  - Added class diagram (`doc/ICST_DSP_ClassDiagram.png`) and usage examples (`examples/`).
-- **`v1.2.0`** (2010, Beat Frei): Original public release (`ICST_DSP_Library_WinMac_V1.2.zip`), including core source files and HTML reference manual.
+- **`v1.3.1`** (2026, Stefano Papetti): Real-time-safe `AudioAnalysis` overloads (`*_worksize()`), extensive bug fixes and UB hardening across `AudioSynth`, `AudioAnalysis`, `BlkDsp`/`CircBuffer`, `SpecMath`, and `AudioFile`, expanded regression tests, and `TODO.md`.
+- **`v1.3.0`** (2026, Stefano Papetti): Real-time-safe `BlkDsp::fir()` overloads, C++11 `std::atomic` SPSC synchronization, Doxygen API documentation & GitHub Pages deployment, and expanded CTest coverage.
+- **`v1.2.2`** (2026, Stefano Papetti): CMake build system, cross-platform portability fixes, CTest suite, and multi-platform GitHub Actions CI.
+- **`v1.2.1` (`v1.2a`)** (2012–2017, Stefano Papetti): `fundamental()`/`<cstring>` fixes, filter documentation clarifications, class diagram, and usage examples.
+- **`v1.2.0`** (2010, Beat Frei): Original public release (`ICST_DSP_Library_WinMac_V1.2.zip`).
+
+See [CHANGELOG.md](https://github.com/ZHdK-ICST/icst-dsplib/blob/main/CHANGELOG.md) for the full, detailed release history.
 
 ## Building with CMake
 
