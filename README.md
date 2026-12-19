@@ -23,6 +23,7 @@ The library focuses on **real-time parametric audio analysis and resynthesis**â€
 
 ## Version History
 
+- **`v1.3.2`** (2026, Stefano Papetti): Hardened `Neuro` (`PCA::ica` live-audio convergence & zero-collapse guards, `PCA::pcomp` accuracy & rank detection, and `Neurons`/`Axons`/`Kohonen` memory-safety fixes) with expanded regression tests.
 - **`v1.3.1`** (2026, Stefano Papetti): Real-time-safe `AudioAnalysis` overloads (`*_worksize()`), extensive bug fixes and UB hardening across `AudioSynth`, `AudioAnalysis`, `BlkDsp`/`CircBuffer`, `SpecMath`, and `AudioFile`, expanded regression tests, and `TODO.md`.
 - **`v1.3.0`** (2026, Stefano Papetti): Real-time-safe `BlkDsp::fir()` overloads, C++11 `std::atomic` SPSC synchronization, Doxygen API documentation & GitHub Pages deployment, and expanded CTest coverage.
 - **`v1.2.2`** (2026, Stefano Papetti): CMake build system, cross-platform portability fixes, CTest suite, and multi-platform GitHub Actions CI.

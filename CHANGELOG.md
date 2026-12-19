@@ -2,6 +2,21 @@
 
 All notable changes to the **ICST DSP Library (`icst-dsplib`)** are documented in this file.
 
+## `v1.3.2` (2026, Stefano Papetti)
+
+### Fixed
+- **`Neuro` (`PCA`, `Neurons`, `Axons`, `Kohonen`)**:
+  - `PCA::ica`: guarded invalid/zero dimensions (`vsize <= 0 || m <= 0 || n <= 0`) and `sseallocf` NULL returns; pre-orthogonalized initial weights with deterministic basis-vector recovery; added a hard iteration cap (`maxiter = 200`) with sign-aligned oscillation damping so pure Gaussian noise and mixed live audio never hang in limit cycles; clamped `v` to `[-100, 100]` before `SpecMath::qdtanh` to prevent SSE2 `NaN` cascades; guarded Gram-Schmidt / fixed-point zero-collapse; and recomputed final `ics` from the final orthonormal weights on every exit.
+  - `PCA::pcomp`: guarded `vsize <= 0 || vecs <= 0 || n <= 0` and `sseallocf` NULL returns; normalized initial random `pcs` to prevent premature 2-iteration exits; added a safety iteration cap (`maxiter = 500`); and added a relative-energy deflation floor (`100 * FLT_EPSILON^2`) so rank-deficient/duplicate/DC channels stop cleanly instead of amplifying rounding noise.
+  - `Neurons`: zero-initialized `n[1..k]` in the constructor after setting bias `n[0] = 1.0f`.
+  - `Axons`: initialized `weff = NULL; blon = false;` at constructor entry and guarded `w == NULL` / `pin == NULL` / `pon == NULL` before dereferencing layer pointers across all methods.
+  - `Kohonen`: initialized `cnt = NULL;` in the constructor, guarded cascading OOM allocations, and guarded `vecs <= 0` in `KMeans`.
+
+### Added
+- Expanded `tests/test_core.cpp` with `test_neuro_edge_and_ica()` covering `PCA::ica` live-audio separation accuracy, 40-trial Gaussian noise and 20-trial mixed live-audio stress tests, zero-collapse / rank-deficient / degenerate dimension tests, 16-D `PCA::pcomp` accuracy & rank-2 detection, and `Neurons`/`Axons`/`Kohonen` safety guards.
+
+---
+
 ## `v1.3.1` (2026, Stefano Papetti)
 
 ### Added
