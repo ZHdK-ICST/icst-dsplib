@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <random>
 #include <string>
 #include <thread>
 #include <vector>
@@ -2197,6 +2198,306 @@ void test_audioanalysis_wave1() {
     std::printf("[PASS] AudioAnalysis Wave 1 regression tests\n");
 }
 
+void test_neuro_edge_and_ica() {
+    auto orthonormalize_rows = [](std::vector<float>& mat, int rows, int cols) {
+        for (int r = 0; r < rows; ++r) {
+            float* row = mat.data() + r * cols;
+            for (int prev = 0; prev < r; ++prev) {
+                const float* p = mat.data() + prev * cols;
+                double d = 0.0;
+                for (int c = 0; c < cols; ++c) d += static_cast<double>(row[c]) * p[c];
+                for (int c = 0; c < cols; ++c) row[c] -= static_cast<float>(d) * p[c];
+            }
+            double e = 0.0;
+            for (int c = 0; c < cols; ++c) e += static_cast<double>(row[c]) * row[c];
+            float inv = (e > 1e-20) ? static_cast<float>(1.0 / std::sqrt(e)) : 0.0f;
+            for (int c = 0; c < cols; ++c) row[c] *= inv;
+        }
+    };
+
+    auto check_orthonormal_ics = [](const std::vector<float>& ics, int m, int vsize) {
+        CHECK(all_finite(ics));
+        for (int i = 0; i < m; ++i) {
+            double norm2 = 0.0;
+            for (int c = 0; c < vsize; ++c) {
+                double val = ics[i * vsize + c];
+                norm2 += val * val;
+            }
+            CHECK(std::fabs(std::sqrt(norm2) - 1.0) < 1e-3);
+            for (int j = i + 1; j < m; ++j) {
+                double dot = 0.0;
+                for (int c = 0; c < vsize; ++c) {
+                    dot += static_cast<double>(ics[i * vsize + c]) * ics[j * vsize + c];
+                }
+                CHECK(std::fabs(dot) < 1e-3);
+            }
+        }
+    };
+
+    // 1. PCA::ica live-audio separation accuracy (sine + square mixed into 4 channels)
+    {
+        constexpr int kVsize = 512;
+        std::vector<float> s0(kVsize), s1(kVsize);
+        for (int k = 0; k < kVsize; ++k) {
+            s0[k] = std::sin(2.0f * kPi * 7.0f * k / kVsize);
+            float ph = std::fmod(19.0f * k / kVsize, 1.0f);
+            s1[k] = (ph < 0.5f) ? 1.0f : -1.0f;
+        }
+        // Normalize reference sources to unit norm for correlation check
+        BlkDsp::normalize(s0.data(), kVsize);
+        BlkDsp::normalize(s1.data(), kVsize);
+
+        // Symmetric 4-channel mixture (zero cross-channel mean)
+        std::vector<float> mix(4 * kVsize);
+        for (int k = 0; k < kVsize; ++k) {
+            mix[0 * kVsize + k] =  0.8f * s0[k] + 0.6f * s1[k];
+            mix[1 * kVsize + k] = -0.8f * s0[k] + 0.6f * s1[k];
+            mix[2 * kVsize + k] =  0.5f * s0[k] - 0.8f * s1[k];
+            mix[3 * kVsize + k] = -0.5f * s0[k] - 0.8f * s1[k];
+        }
+        std::vector<float> pcs(2 * kVsize, 0.0f), mean(kVsize, 0.0f), var(2, 0.0f);
+        int ncomp = PCA::pcomp(pcs.data(), mean.data(), var.data(), mix.data(), kVsize, 4, 2);
+        CHECK(ncomp == 2);
+        std::vector<float> ics(2 * kVsize, 0.0f);
+        PCA::ica(ics.data(), pcs.data(), kVsize, 2, 2);
+        check_orthonormal_ics(ics, 2, kVsize);
+
+        float c00 = std::fabs(BlkDsp::dotp(ics.data(), s0.data(), kVsize));
+        float c01 = std::fabs(BlkDsp::dotp(ics.data(), s1.data(), kVsize));
+        float c10 = std::fabs(BlkDsp::dotp(ics.data() + kVsize, s0.data(), kVsize));
+        float c11 = std::fabs(BlkDsp::dotp(ics.data() + kVsize, s1.data(), kVsize));
+        bool matched = (c00 > 0.95f && c11 > 0.95f) || (c01 > 0.95f && c10 > 0.95f);
+        CHECK(matched);
+    }
+
+    // 2. PCA::ica pure Gaussian noise stress test (previously hung in ~35% of 4ch trials)
+    {
+        std::mt19937 rng(1000);
+        std::normal_distribution<float> gauss(0.0f, 1.0f);
+        for (int trial = 0; trial < 40; ++trial) {
+            constexpr int kN = 4, kV = 128;
+            std::vector<float> pcs(kN * kV), ics(kN * kV, 0.0f);
+            for (float& x : pcs) x = gauss(rng);
+            orthonormalize_rows(pcs, kN, kV);
+            PCA::ica(ics.data(), pcs.data(), kV, kN, kN);
+            check_orthonormal_ics(ics, kN, kV);
+        }
+        for (int trial = 0; trial < 40; ++trial) {
+            constexpr int kN = 2, kV = 64;
+            std::vector<float> pcs(kN * kV), ics(kN * kV, 0.0f);
+            for (float& x : pcs) x = gauss(rng);
+            orthonormalize_rows(pcs, kN, kV);
+            PCA::ica(ics.data(), pcs.data(), kV, kN, kN);
+            check_orthonormal_ics(ics, kN, kV);
+        }
+    }
+
+    // 3. PCA::ica mixed live audio (sine + Laplace speech-like + 2 Gaussian room-noise channels)
+    {
+        std::mt19937 rng(3000);
+        std::normal_distribution<float> gauss(0.0f, 1.0f);
+        std::uniform_real_distribution<float> uni(1e-6f, 1.0f);
+        for (int trial = 0; trial < 20; ++trial) {
+            constexpr int kN = 4, kV = 128;
+            std::vector<float> pcs(kN * kV), ics(kN * kV, 0.0f);
+            for (int k = 0; k < kV; ++k) {
+                pcs[0 * kV + k] = std::sin(2.0f * kPi * (3 + trial % 5) * k / kV) + 0.3f * gauss(rng);
+                float sgn = (uni(rng) > 0.5f) ? 1.0f : -1.0f;
+                pcs[1 * kV + k] = sgn * (-std::log(uni(rng)));
+                pcs[2 * kV + k] = gauss(rng);
+                pcs[3 * kV + k] = gauss(rng);
+            }
+            orthonormalize_rows(pcs, kN, kV);
+            PCA::ica(ics.data(), pcs.data(), kV, kN, kN);
+            check_orthonormal_ics(ics, kN, kV);
+        }
+    }
+
+    // 4. PCA::ica zero-collapse, rank-deficient, and degenerate dimension inputs
+    {
+        constexpr int kV = 64;
+        std::vector<float> ics(4 * kV, 0.0f);
+
+        // Silent (all-zero) PCs
+        std::vector<float> zero_pcs(2 * kV, 0.0f);
+        PCA::ica(ics.data(), zero_pcs.data(), kV, 2, 2);
+        CHECK(all_finite(ics));
+
+        // Identical / collinear PCs
+        std::vector<float> col_pcs(2 * kV);
+        for (int k = 0; k < kV; ++k) {
+            float val = std::sin(2.0f * kPi * 5.0f * k / kV);
+            col_pcs[k] = val;
+            col_pcs[kV + k] = val;
+        }
+        BlkDsp::normalize(col_pcs.data(), kV);
+        BlkDsp::normalize(col_pcs.data() + kV, kV);
+        PCA::ica(ics.data(), col_pcs.data(), kV, 2, 2);
+        CHECK(all_finite(ics));
+
+        // Saturated square wave + silent second PC (previously 100% deterministic infinite loop)
+        std::vector<float> sat_pcs(2 * kV, 0.0f);
+        for (int k = 0; k < kV; ++k) {
+            sat_pcs[k] = (std::sin(2.0f * kPi * 5.0f * k / kV) >= 0.0f) ? 10.0f : -10.0f;
+        }
+        PCA::ica(ics.data(), sat_pcs.data(), kV, 2, 2);
+        CHECK(all_finite(ics));
+
+        // Extreme unnormalized amplitude (guards SSE2 qdtanh overflow)
+        std::vector<float> huge_pcs(2 * kV, 0.0f);
+        for (int k = 0; k < kV; ++k) {
+            huge_pcs[k] = (k % 2 == 0) ? 1e7f : -1e7f;
+            huge_pcs[kV + k] = (k % 4 < 2) ? 1e7f : -1e7f;
+        }
+        PCA::ica(ics.data(), huge_pcs.data(), kV, 2, 2);
+        CHECK(all_finite(ics));
+
+        // Constant DC PCs
+        std::vector<float> dc_pcs(2 * kV, 1.0f / std::sqrt(static_cast<float>(kV)));
+        PCA::ica(ics.data(), dc_pcs.data(), kV, 2, 2);
+        CHECK(all_finite(ics));
+
+        // Single channel (n == 1, m == 1) and m > n (m = 4, n = 2)
+        std::vector<float> one_ic(kV, 0.0f);
+        PCA::ica(one_ic.data(), col_pcs.data(), kV, 1, 1);
+        CHECK(all_finite(one_ic));
+        PCA::ica(ics.data(), col_pcs.data(), kV, 4, 2);
+        CHECK(all_finite(ics));
+
+        // vsize < n (samples < channels)
+        std::vector<float> short_pcs = {1.0f, 0.0f, 0.0f, 1.0f, 0.7071f, 0.7071f, 0.7071f, -0.7071f};
+        std::vector<float> short_ics(8, 0.0f);
+        PCA::ica(short_ics.data(), short_pcs.data(), 2, 4, 4);
+        CHECK(all_finite(short_ics));
+
+        // Zero / negative dimensions must be safe no-ops
+        PCA::ica(ics.data(), col_pcs.data(), 0, 2, 2);
+        PCA::ica(ics.data(), col_pcs.data(), -4, 2, 2);
+        PCA::ica(ics.data(), col_pcs.data(), kV, 0, 2);
+        PCA::ica(ics.data(), col_pcs.data(), kV, -1, 2);
+        PCA::ica(ics.data(), col_pcs.data(), kV, 2, 0);
+        PCA::ica(ics.data(), col_pcs.data(), kV, 2, -2);
+    }
+
+    // 5. PCA::pcomp accuracy (normalized init) & rank-deficient detection
+    {
+        // 16-D dataset with dominant axis e_0 (variance ~16x larger than others)
+        constexpr int kVsize = 16, kVecs = 64;
+        std::mt19937 rng(7);
+        std::normal_distribution<float> gauss(0.0f, 1.0f);
+        std::vector<float> base(kVecs * kVsize);
+        for (int v = 0; v < kVecs; ++v) {
+            base[v * kVsize + 0] = 4.0f * gauss(rng);
+            for (int c = 1; c < kVsize; ++c) {
+                base[v * kVsize + c] = 0.5f * gauss(rng);
+            }
+        }
+        for (int run = 0; run < 10; ++run) {
+            std::vector<float> d = base;
+            std::vector<float> pcs(kVsize, 0.0f), mean(kVsize, 0.0f), var(1, 0.0f);
+            int nc = PCA::pcomp(pcs.data(), mean.data(), var.data(), d.data(), kVsize, kVecs, 1);
+            CHECK(nc == 1);
+            CHECK(all_finite(pcs) && all_finite(mean) && all_finite(var));
+            CHECK(std::fabs(pcs[0]) > 0.95f);
+        }
+
+        // Rank-2 4-channel live audio (duplicate channel + pure DC channel)
+        constexpr int kLen = 128;
+        std::vector<float> live(4 * kLen);
+        for (int k = 0; k < kLen; ++k) {
+            float a = std::sin(2.0f * kPi * 5.0f * k / kLen);
+            float b = std::sin(2.0f * kPi * 13.0f * k / kLen);
+            live[0 * kLen + k] = a + b;
+            live[1 * kLen + k] = a - b;
+            live[2 * kLen + k] = a + b; // duplicate of ch0
+            live[3 * kLen + k] = 0.5f;  // pure DC
+        }
+        std::vector<float> pcs(4 * kLen, 0.0f), mean(kLen, 0.0f), var(4, 0.0f);
+        int nc = PCA::pcomp(pcs.data(), mean.data(), var.data(), live.data(), kLen, 4, 4);
+        CHECK(nc == 2);
+        std::vector<float> ics(2 * kLen, 0.0f);
+        PCA::ica(ics.data(), pcs.data(), kLen, nc, nc);
+        check_orthonormal_ics(ics, nc, kLen);
+
+        // Silent, constant-DC, and zero/negative dimension guards
+        std::vector<float> silent(2 * 32, 0.0f), dc(2 * 32, 0.75f);
+        std::vector<float> spcs(2 * 32, 0.0f), smean(32, 0.0f), svar(2, 0.0f);
+        CHECK(PCA::pcomp(spcs.data(), smean.data(), svar.data(), silent.data(), 32, 2, 2) == 0);
+        CHECK(all_finite(smean));
+        CHECK(PCA::pcomp(spcs.data(), smean.data(), svar.data(), dc.data(), 32, 2, 2) == 0);
+        CHECK(all_finite(smean));
+        CHECK(PCA::pcomp(spcs.data(), smean.data(), svar.data(), silent.data(), 32, 0, 2) == 0);
+        CHECK(PCA::pcomp(spcs.data(), smean.data(), svar.data(), silent.data(), 0, 2, 2) == 0);
+        CHECK(PCA::pcomp(spcs.data(), smean.data(), svar.data(), silent.data(), 32, 2, 0) == 0);
+    }
+
+    // 6. Neurons, Axons, and Kohonen safety guards
+    {
+        // Neurons zero-initializes n[1..k]
+        Neurons layer(4, NT_SIG);
+        CHECK(layer.GetNofNeurons() == 4);
+        CHECK(layer.n[0] == 1.0f);
+        for (int i = 1; i <= 4; ++i) {
+            CHECK(layer.n[i] == 0.0f);
+        }
+        Axons rec(&layer, &layer);
+        rec.FeedForward();
+        for (int i = 1; i <= 4; ++i) {
+            CHECK(std::isfinite(layer.n[i]));
+        }
+
+        // Axons with NULL layer or 0-neuron output layer must not crash or read uninitialized blon
+        Neurons zero_layer(0, NT_LIN);
+        Axons ax_null(nullptr, &layer);
+        Axons ax_zero(&layer, &zero_layer);
+        float wbuf[8] = {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f};
+        Axons* bad_axons[2] = {&ax_null, &ax_zero};
+        for (Axons* ax : bad_axons) {
+            ax->Reset(WI_ZERO);
+            ax->FeedForward();
+            ax->EnableBatchLearning();
+            ax->DisableBatchLearning();
+            ax->BackPropagate(0.1f, wbuf, true);
+            ax->Hebb(0.1f);
+            ax->GHA(0.1f);
+            ax->ReadInputWeights(wbuf, 0);
+            ax->WriteInputWeights(wbuf, 0);
+            ax->ReadOutputWeights(wbuf, 1);
+            ax->WriteOutputWeights(wbuf, 1);
+        }
+
+        // Kohonen zero-node / zero-vsize construction & destruction (uninitialized cnt regression)
+        {
+            Kohonen k0(0, 4, 0.1f);
+            Kohonen k1(4, 0, 0.1f);
+            Kohonen k2(-2, 4, 0.1f);
+            float vec[4] = {1.0f, 2.0f, 3.0f, 4.0f};
+            CHECK(k0.GetNode(vec) == -1);
+            CHECK(k1.GetNode(vec) == -1);
+            CHECK(k2.GetNode(vec) == -1);
+            k0.Learn(vec);
+            k1.Reset();
+        }
+
+        // Kohonen::KMeans negative/zero vecs followed by Learn must not under-write w
+        {
+            Kohonen som(2, 2, 0.2f);
+            float vec[2] = {0.5f, -0.5f};
+            int kmnode[2] = {};
+            CHECK(som.KMeans(vec, -1, kmnode) == 0);
+            CHECK(som.KMeans(vec, 0, kmnode) == 0);
+            som.Learn(vec);
+            float out_w[2] = {};
+            int node = som.GetNode(vec);
+            CHECK(node >= 0 && node < 2);
+            som.GetVector(out_w, node);
+            CHECK(std::isfinite(out_w[0]) && std::isfinite(out_w[1]));
+        }
+    }
+
+    std::printf("[PASS] Neuro edge cases & FastICA live-audio stress tests\n");
+}
+
 } // namespace
 
 int main() {
@@ -2213,6 +2514,7 @@ int main() {
     test_audiofile();
     test_audiofile_wave2();
     test_neuro();
+    test_neuro_edge_and_ica();
     std::printf("All core tests passed.\n");
     return 0;
 }

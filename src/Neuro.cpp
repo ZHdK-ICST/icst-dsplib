@@ -23,7 +23,7 @@ Neurons::Neurons(int k, int type)
 	if (k >= 0) {
 		nn = k+1;
 		n = BlkDsp::sseallocf(nn);
-		if (n) {n[0] = 1.0f;} else {nn = 0;}
+		if (n) {n[0] = 1.0f; BlkDsp::set(n+1,0.0f,k);} else {nn = 0;}
 	}
 	else {n = NULL; nn = 0;}	
 }
@@ -44,7 +44,7 @@ int Neurons::GetType() {return ntype;}
 Axons::Axons(Neurons* in, Neurons* out)
 {
 	int size,nnin,nnout;
-	pin = in; pon = out; w = dw = xsav = NULL; recurrent = false;
+	pin = in; pon = out; w = dw = weff = xsav = NULL; blon = false; recurrent = false;
 	if ((pin == NULL) || (pon == NULL)) return;
 	if (pin == pon) {recurrent = true;}
 	nnin = pin->GetNofNeurons() + 1;
@@ -71,6 +71,7 @@ Axons::~Axons()
 // init weights
 void Axons::Reset(int mode) 
 {
+	if ((pin == NULL) || (pon == NULL)) {weff = w; blon = false; return;}
 	int i, nnin = pin->GetNofNeurons() + 1, nnout = pon->GetNofNeurons();
 	int size = nnin*nnout;
 	if (w) {
@@ -147,8 +148,8 @@ void Axons::FeedForward()
 // enable batch learning
 void Axons::EnableBatchLearning()
 {
-	int size = (pin->GetNofNeurons() + 1)*pon->GetNofNeurons();
 	if (w == NULL) return;
+	int size = (pin->GetNofNeurons() + 1)*pon->GetNofNeurons();
 	if (!blon) {
 		if (dw == NULL) {dw = BlkDsp::sseallocf(size);}
 		if (dw) {BlkDsp::set(dw,0,size); weff = dw; blon = true;}
@@ -158,8 +159,9 @@ void Axons::EnableBatchLearning()
 // disable batch learning, update weights
 void Axons::DisableBatchLearning()
 {
+	if ((w == NULL) || !blon) return;
 	int size = (pin->GetNofNeurons() + 1)*pon->GetNofNeurons();
-	if (blon) {BlkDsp::add(w,dw,size); weff = w; blon = false;}
+	BlkDsp::add(w,dw,size); weff = w; blon = false;
 }
 
 // update weights using back propagation
@@ -229,8 +231,8 @@ void Axons::BackPropagate(float lrate, float* out, bool in)
 // bias weights are ignored
 void Axons::Hebb(float lrate)
 {
-	int i, nnin = pin->GetNofNeurons() + 1, nnout = pon->GetNofNeurons();
 	if (w == NULL) return;
+	int i, nnin = pin->GetNofNeurons() + 1, nnout = pon->GetNofNeurons();
 	for (i=0; i<nnout; i++) {
 		BlkDsp::mac(weff + i*nnin + 1, 1 + pin->n, lrate*pon->n[i+1], nnin-1);
 	}
@@ -239,9 +241,9 @@ void Axons::Hebb(float lrate)
 // apply generalized hebbian algorithm (a.k.a. sanger's rule)
 void Axons::GHA(float lrate)
 {
+	if (w == NULL) return;
 	int i,j,k, nnin = pin->GetNofNeurons() + 1, nnout = pon->GetNofNeurons();
 	float x,y;
-	if (w == NULL) return;
 	for (i=1; i<nnin; i++) {
 		x = pin->n[i];
 		k = i;
@@ -257,6 +259,7 @@ void Axons::GHA(float lrate)
 // read weights of n-th input neuron to d[0..output_neurons], d[0]=0
 void Axons::ReadInputWeights(float* d, int n)
 {
+	if ((pin == NULL) || (pon == NULL)) return;
 	int nnin = pin->GetNofNeurons() + 1, nnout = pon->GetNofNeurons();
 	if ((w != NULL) && (n >= 0) && (n < nnin)) {
 		BlkDsp::deinterleave(d+1, w, nnout, nnin, n); d[0]=0;
@@ -267,8 +270,9 @@ void Axons::ReadInputWeights(float* d, int n)
 // make d[0..output_neurons] the weights of input neuron n
 void Axons::WriteInputWeights(float* d, int n)
 {
+	if (w == NULL) return;
 	int nnin = pin->GetNofNeurons() + 1, nnout = pon->GetNofNeurons();
-	if ((w != NULL) && (n >= 0) && (n < nnin)) {
+	if ((n >= 0) && (n < nnin)) {
 		BlkDsp::interleave(w, d+1, nnout, nnin, n);
 	}
 }
@@ -276,6 +280,7 @@ void Axons::WriteInputWeights(float* d, int n)
 // read weights of output neuron n to d[0..input_neurons]
 void Axons::ReadOutputWeights(float* d, int n)
 {
+	if ((pin == NULL) || (pon == NULL)) return;
 	int nnin = pin->GetNofNeurons() + 1, nnout = pon->GetNofNeurons();
 	if ((w != NULL) && (n > 0) && (n <= nnout)) {
 		BlkDsp::copy(d, w + (n-1)*nnin, nnin);
@@ -286,8 +291,9 @@ void Axons::ReadOutputWeights(float* d, int n)
 // make d[0..input_neurons] the weights of output neuron n
 void Axons::WriteOutputWeights(float* d, int n)
 {
+	if (w == NULL) return;
 	int nnin = pin->GetNofNeurons() + 1, nnout = pon->GetNofNeurons();
-	if ((w != NULL) && (n > 0) && (n <= nnout)) {
+	if ((n > 0) && (n <= nnout)) {
 		BlkDsp::copy(w + (n-1)*nnin, d, nnin);
 	}	
 }
@@ -299,30 +305,34 @@ void Axons::WriteOutputWeights(float* d, int n)
 Kohonen::Kohonen(	int nodes, int vsize, float lrate, float alpha,
 					float beta, float* dist							)
 {
-	w = nbh = dnbh = NULL; nn = nodes; vsz = vsize; ilr = lrate;
+	w = nbh = dnbh = NULL; cnt = NULL; nn = nodes; vsz = vsize; ilr = lrate;
 
 	// allocate memory for weights and neighborhood relations
 	if ((nn > 0) && (vsz > 0)) {
 		w = BlkDsp::sseallocf(nn*vsz); 
 		if (w == NULL) {nn = vsz = 0;}
-		try {cnt = new int[nn];} catch(...) {cnt = NULL;}
-		if (cnt == NULL) { 	
-			if (w) {BlkDsp::ssefree(w); w = NULL;}
-			nn = vsz = 0;
-		}
-		if (dist) {
-			nbh = BlkDsp::sseallocf(nn*nn);
-			if (nbh == NULL) {
-				if (w) {BlkDsp::ssefree(w); w = NULL;}
-				if (cnt) {delete[] cnt; cnt = NULL;}
+		else {
+			try {cnt = new int[nn];} catch(...) {cnt = NULL;}
+			if (cnt == NULL) { 	
+				BlkDsp::ssefree(w); w = NULL;
 				nn = vsz = 0;
 			}
-			dnbh = BlkDsp::sseallocf(nn*nn);
-			if (dnbh == NULL) {
-				if (w) {BlkDsp::ssefree(w); w = NULL;}
-				if (cnt) {delete[] cnt; cnt = NULL;}
-				if (nbh) {BlkDsp::ssefree(nbh); nbh = NULL;}
+		}
+		if (w && dist) {
+			nbh = BlkDsp::sseallocf(nn*nn);
+			if (nbh == NULL) {
+				BlkDsp::ssefree(w); w = NULL;
+				delete[] cnt; cnt = NULL;
 				nn = vsz = 0;
+			}
+			else {
+				dnbh = BlkDsp::sseallocf(nn*nn);
+				if (dnbh == NULL) {
+					BlkDsp::ssefree(w); w = NULL;
+					delete[] cnt; cnt = NULL;
+					BlkDsp::ssefree(nbh); nbh = NULL;
+					nn = vsz = 0;
+				}
 			}
 		}
 	}
@@ -438,7 +448,7 @@ void Kohonen::Learn(float* d)
 // fill kmnode[0..vecs-1] with associated nodes, return iteration count
 int Kohonen::KMeans(float* d, int vecs, int* kmnode)
 {
-	if (w == NULL) return 0;
+	if ((w == NULL) || (vecs <= 0)) return 0;
 	int i,j,k,m,p, its=0;
 	bool conv;
 	float scl;											
@@ -481,9 +491,55 @@ iter:
 // relative variance explained by each component -> var[0..n-1]
 // residual vectors -> d[0..vsize-1,..,..vecs*vsize-1]
 // return number of computed components
+namespace {
+
+bool orthogonalize_unit(float* u, float* w, int count, int n)
+{
+	for (int k=0; k<count; k++) {
+		float x = BlkDsp::dotp(u, w + k*n, n);
+		BlkDsp::mac(u, w + k*n, -x, n);
+	}
+	float wn = BlkDsp::norm(u, n);
+	if (wn >= FLT_MIN) {
+		BlkDsp::mul(u, 1.0f/wn, n);
+		return true;
+	}
+	return false;
+}
+
+void fallback_orthogonal_unit(float* u, float* tmp, float* w, int count, int n)
+{
+	float best_norm = -1.0f;
+	for (int b=0; b<n; b++) {
+		BlkDsp::set(tmp, 0.0f, n);
+		tmp[b] = 1.0f;
+		for (int k=0; k<count; k++) {
+			float x = BlkDsp::dotp(tmp, w + k*n, n);
+			BlkDsp::mac(tmp, w + k*n, -x, n);
+		}
+		float wn = BlkDsp::norm(tmp, n);
+		if (wn > best_norm) {
+			best_norm = wn;
+			BlkDsp::copy(u, tmp, n);
+		}
+	}
+	if (best_norm >= FLT_MIN) {
+		BlkDsp::mul(u, 1.0f/best_norm, n);
+	}
+	else {
+		BlkDsp::set(u, 0.0f, n);
+		u[0] = 1.0f;
+	}
+}
+
+} // end anonymous namespace
+
 int PCA::pcomp(float* pcs, float* mean, float* var, float* d,
 			   int vsize, int vecs, int n)
 {
+	if ((vsize <= 0) || (vecs <= 0) || (n <= 0)) {return 0;}
+	static const int maxiter = 500;
+	static const float rel_eps = 100.0f*FLT_EPSILON*FLT_EPSILON;
 	int i,j,k; float x,m,pm,vnorm, rnrg=1.0f;
 
 	// calculate and subtract mean vector
@@ -498,8 +554,11 @@ int PCA::pcomp(float* pcs, float* mean, float* var, float* d,
 	// via expectation maximum (may also be viewed as batch hebbian learning
 	// with weight normalization) followed by deflation
 	float* v = BlkDsp::sseallocf(vsize);
+	if (v == NULL) {return 0;}
 	for (j=0; j<n; j++) {
 		BlkDsp::unoise(pcs,vsize);
+		BlkDsp::normalize(pcs,vsize);
+		int iter = 0;
 		m = 0;
 		do {
 			pm = m;
@@ -509,11 +568,12 @@ int PCA::pcomp(float* pcs, float* mean, float* var, float* d,
 				BlkDsp::mac(v,d+k,x,vsize);
 			}
 			m = BlkDsp::norm(v,vsize);
-			if (m < FLT_MIN) {BlkDsp::ssefree(v); return j;}
+			if (!(m >= FLT_MIN) || ((m*vnorm) < rel_eps)) {BlkDsp::ssefree(v); return j;}
 			BlkDsp::mul(v,1.0f/m,vsize);
 			BlkDsp::copy(pcs,v,vsize);
+			iter++;
 		}
-		while (pm < m);
+		while ((pm < m) && (iter < maxiter));
 		for (i=0,k=0; i<vecs; i++,k+=vsize) {
 			x = -BlkDsp::dotp(pcs,d+k,vsize);
 			BlkDsp::mac(d+k,pcs,x,vsize);
@@ -560,12 +620,15 @@ void PCA::compose(float* d, float* pcs, float* a, int vsize, int n, float* mean)
 void PCA::ica(float* ics, float* pcs, int vsize, int m, int n)
 {
 	m = __min(m,n);
+	if ((vsize <= 0) || (m <= 0) || (n <= 0)) {return;}
+	static const int maxiter = 200;
 	int i,j; float x,pp,p;
 	float fvsize = static_cast<float>(vsize);
 	float plim = 1.0f - FLT_EPSILON*5.0f*sqrtf(fvsize*static_cast<float>(n));
 	float scl = sqrtf(fvsize);
 	float invscl = 1.0f/scl;
 	float* v = BlkDsp::sseallocf(vsize);	// workspace (distorted independent comp.)
+	if (v == NULL) {return;}
 	float* wtmp = new float[n];				// workspace (intermediate weight)
 	float* w = new float[n*m];				// demixing weights
 	float* wcur = w;						// points to currently calculated weight
@@ -574,30 +637,56 @@ void PCA::ica(float* ics, float* pcs, int vsize, int m, int n)
 	for (i=0; i<(n*m); i+=n) {BlkDsp::normalize(w+i,n);}
 
 	for (i=0; i<m; i++) {
+		if (i > 0) {
+			if (!orthogonalize_unit(wcur, w, i, n)) {
+				fallback_orthogonal_unit(wcur, wtmp, w, i, n);
+			}
+		}
+		else if (!(BlkDsp::norm(wcur, n) >= FLT_MIN)) {
+			BlkDsp::set(wcur, 0.0f, n);
+			wcur[0] = 1.0f;
+		}
 		p = 0;
+		int iter = 0;
 		do {
 			pp = p;
 			BlkDsp::mtmulv(ics,pcs,wcur,n,vsize);
 			BlkDsp::copy(v,ics,vsize);
 			BlkDsp::mul(v,scl,vsize);
+			BlkDsp::limit(v,vsize,100.0f,-100.0f);
 			j=0;
 			while (j <= (vsize-4)) {SpecMath::qdtanh(v+j); j+=4;}
 			while (j < vsize) {v[j] = SpecMath::qdtanh(v[j]); j++;}
 			x = invscl*BlkDsp::energy(v,vsize) - scl;
 			BlkDsp::mmulv(wtmp,pcs,v,n,vsize);
 			BlkDsp::mac(wtmp,wcur,x,n);
-			BlkDsp::normalize(wtmp,n);
+			float wn = BlkDsp::norm(wtmp,n);
+			if (!(wn >= FLT_MIN)) {break;}
+			BlkDsp::mul(wtmp,1.0f/wn,n);
 			if (i > 0) {
-				for (j=0; j<(i*n); j+=n) {
-					x = BlkDsp::dotp(wtmp,w+j,n);
-					BlkDsp::mac(wtmp,w+j,-x,n);
-				}
-				BlkDsp::normalize(wtmp,n);
+				if (!orthogonalize_unit(wtmp, w, i, n)) {break;}
 			}
-			p = fabsf(BlkDsp::dotp(wtmp,wcur,n));
+			float dp = BlkDsp::dotp(wtmp,wcur,n);
+			p = fabsf(dp);
+			if ((iter > 0) && (p < pp) && (p < plim)) {
+				float sgn = (dp < 0.0f) ? -1.0f : 1.0f;
+				BlkDsp::mul(wtmp, 0.5f*sgn, n);
+				BlkDsp::mac(wtmp, wcur, 0.5f, n);
+				if (i > 0) {
+					if (!orthogonalize_unit(wtmp, w, i, n)) {break;}
+				}
+				else {
+					wn = BlkDsp::norm(wtmp, n);
+					if (!(wn >= FLT_MIN)) {break;}
+					BlkDsp::mul(wtmp, 1.0f/wn, n);
+				}
+				p = fabsf(BlkDsp::dotp(wtmp,wcur,n));
+			}
 			BlkDsp::copy(wcur,wtmp,n);
+			iter++;
 		}
-		while ((pp < p) || (p < plim));
+		while (((pp < p) || (p < plim)) && (iter < maxiter));
+		BlkDsp::mtmulv(ics,pcs,wcur,n,vsize);
 		wcur += n;
 		ics += vsize;
 	}
